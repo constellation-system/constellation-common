@@ -16,8 +16,6 @@
 // License along with this program.  If not, see
 // <https://www.gnu.org/licenses/>.
 
-// XXX rename this to notify.
-
 //! Notification functionality for [`mio`].
 //!
 //! This module defines two types that act as wrappers for the
@@ -89,9 +87,6 @@ impl From<&'_ Notify> for NotifyFlag {
     }
 }
 
-// XXX Take a non-Arc waker in the new function.  Or just use a From
-// instance.
-
 impl Notify {
     /// Create a new `Notify`.
     ///
@@ -99,8 +94,10 @@ impl Notify {
     ///
     /// - `Waker`: The [`Waker`] from which to create this `Notify`.
     #[inline]
-    pub fn new(waker: Arc<Waker>) -> Self {
-        Notify { waker: waker }
+    pub fn new(waker: Waker) -> Self {
+        Notify {
+            waker: Arc::new(waker)
+        }
     }
 
     /// Send a notification.

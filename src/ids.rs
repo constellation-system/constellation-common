@@ -42,14 +42,6 @@ where
     curr: u128
 }
 
-// XXX get rid of this
-pub struct SharedIDGen<Inner>
-where
-    Inner: Iterator,
-    Inner::Item: Default {
-    inner: Arc<Mutex<Inner>>
-}
-
 impl<T> Create for AscendingCount<T>
 where
     T: From<u128>
@@ -60,24 +52,6 @@ where
     #[inline]
     fn create(_config: Self::Config) -> Result<Self, Infallible> {
         Ok(AscendingCount::default())
-    }
-}
-
-impl<Inner> Create for SharedIDGen<Inner>
-where
-    Inner: Create + Iterator,
-    Inner::Item: Default
-{
-    type Config = Inner::Config;
-    type CreateError = Inner::CreateError;
-
-    #[inline]
-    fn create(config: Self::Config) -> Result<Self, Self::CreateError> {
-        let inner = Inner::create(config)?;
-
-        Ok(SharedIDGen {
-            inner: Arc::new(Mutex::new(inner))
-        })
     }
 }
 
@@ -107,21 +81,5 @@ where
         self.curr += 1;
 
         Some(out)
-    }
-}
-
-impl<Inner> Iterator for SharedIDGen<Inner>
-where
-    Inner: Iterator,
-    Inner::Item: Default
-{
-    type Item = Inner::Item;
-
-    #[inline]
-    fn next(&mut self) -> Option<Inner::Item> {
-        self.inner
-            .lock()
-            .map(|mut guard| guard.next())
-            .unwrap_or(None)
     }
 }
