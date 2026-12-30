@@ -284,7 +284,7 @@ where
     ) -> Result<(T, usize), Self::StreamDecodeError>
     where
         R: Read {
-        // XXX eventually, this should just directly decode from the stream.
+        // ISSUE 37: This should just directly decode from the stream.
         let mut lenbuf = [0; 2];
 
         stream
@@ -319,7 +319,7 @@ where
     ) -> Result<usize, Self::StreamEncodeError>
     where
         W: Write {
-        // XXX eventually, this should just directly encode to the stream.
+        // ISSUE 37: This should just directly encode to the stream.
         let mut buf = vec![0; Self::MAX_BYTES + 2];
         let nbytes = self
             .encode(val, &mut buf[2..Self::MAX_BYTES + 2])

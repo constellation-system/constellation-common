@@ -16,8 +16,8 @@
 // License along with this program.  If not, see
 // <https://www.gnu.org/licenses/>.
 
-// XXX Get rid of this entire module and replate it with PER-formatted
-// basic types.
+// ISSUE 37: Get rid of this entire module and replate it with PER-formatted
+// basic types once the ASN.1 compiler is switched over.
 
 //! Codec implementations for tests
 //!

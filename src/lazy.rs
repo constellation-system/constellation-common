@@ -16,8 +16,6 @@
 // License along with this program.  If not, see
 // <https://www.gnu.org/licenses/>.
 
-// XXX rename this module to lazy.
-
 //! Lazy-initialized data structures.
 //!
 //! This module provides several lazy-initialized data structures.

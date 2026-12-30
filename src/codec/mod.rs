@@ -193,7 +193,8 @@ pub trait BytestreamDecoder<T> {
         R: Read;
 }
 
-// XXX Get rid of these codecs and use PER-formatted basic types instead.
+// ISSUE 37: Get rid of these codecs and use PER-formatted basic types
+// instead, once the ASN.1 library is switched over.
 
 /// Simple [`Encoder`]/[`Decoder`] instance for a `usize`.
 ///
@@ -206,8 +207,6 @@ pub struct USizeCodec;
 /// This is intended primarily for testing.  This will either be
 /// eliminated and replaced, or else moved into [`mod@test`].
 pub struct ISizeCodec;
-
-// XXX This is redundant with test.
 
 /// Error indicating the buffer was too short.
 #[derive(Debug)]

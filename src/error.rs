@@ -423,7 +423,7 @@ impl ScopedError for Infallible {
 impl ScopedError for Error {
     #[inline]
     fn scope(&self) -> ErrorScope {
-        // XXX This needs to be expanded out
+        // ISSUE 37: Update this when the ASN.1 compiler is replaced.
         ErrorScope::Msg
     }
 }
@@ -438,7 +438,7 @@ impl ScopedError for CompletableIOError {
 #[cfg(feature = "openssl")]
 impl ScopedError for openssl::ssl::Error {
     fn scope(&self) -> ErrorScope {
-        // XXX Actually do this properly
+        // ISSUE 38: Get the right error scopes for OpenSSL error codes.
         ErrorScope::External
     }
 }

@@ -31,7 +31,7 @@ use std::sync::atomic::Ordering;
 
 use crate::error::MutexPoison;
 use crate::error::WithMutexPoison;
-use crate::sync::Notify;
+use crate::notify::Notify;
 
 /// Shutdown flag that can be triggered manually, or by a signal.
 #[derive(Clone)]

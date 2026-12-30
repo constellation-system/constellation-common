@@ -22,9 +22,11 @@
 //! much of the implementation of an OS-type scheduler that maintains
 //! a history of successes and failures for multiple different items,
 //! and selects from among them at various points.
+
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::fmt::Display;
 use std::fmt::Error;
 use std::fmt::Formatter;
@@ -36,25 +38,18 @@ use log::error;
 use log::trace;
 use log::warn;
 
+use crate::config::Create;
 use crate::error::ErrorScope;
 use crate::error::ScopedError;
 use crate::retry::Retry;
 use crate::retry::RetryIndefResult;
-
-// XXX have this extend Create
 
 /// Trait for histories that are used to determine scores for scheduling.
 ///
 /// This is an abstraction over the information used to make
 /// scheduling decisions.  Its function is to provide a score that
 /// indicates the scheduler's preference.
-pub trait History {
-    /// Type of configuration information.
-    type Config;
-
-    /// Create a fresh history.
-    fn new(config: &Self::Config) -> Self;
-
+pub trait History: Create<CreateError = Infallible> {
     /// Check whether this item is active.
     fn is_active(&self) -> bool {
         true
@@ -374,11 +369,13 @@ where
 {
     #[inline]
     fn new(
-        config: &H::Config,
+        config: H::Config,
         time: Instant
     ) -> Self {
+        let Ok(history) = H::create(config);
+
         Record {
-            history: H::new(config),
+            history: history,
             last_use: time,
             delay_until: None
         }
@@ -428,6 +425,7 @@ where
 impl<Item, Extra, H> MultiSched<Item, Extra, H>
 where
     H: Clone + History,
+    H::Config: Clone,
     Item: Clone + Display + Eq + Hash,
     Extra: Clone + Eq + Hash
 {
@@ -441,7 +439,9 @@ where
     where
         I: Iterator<Item = (Item, Extra)> {
         let items: Vec<(Item, Extra, Record<H>)> = items
-            .map(|(item, origin)| (item, origin, Record::new(config, now)))
+            .map(|(item, origin)| {
+                (item, origin, Record::new(config.clone(), now))
+            })
             .collect();
         let mut ids = HashMap::with_capacity(items.len());
         let mut ordering = Vec::with_capacity(items.len());
@@ -741,7 +741,7 @@ where
         let items: Vec<(Item, Extra, Record<H>)> = items
             .map(|(item, origin)| {
                 if &item != target {
-                    (item, origin, Record::new(config, now))
+                    (item, origin, Record::new(config.clone(), now))
                 } else {
                     (item, origin, existing.clone())
                 }
@@ -812,7 +812,7 @@ where
                     _ => {
                         added.push((item.clone(), origin.clone()));
 
-                        (item, origin, Record::new(config, now))
+                        (item, origin, Record::new(config.clone(), now))
                     }
                 })
                 .collect();
@@ -864,6 +864,7 @@ where
     Epochs: Iterator,
     Epochs::Item: Clone + Eq,
     H: Clone + History,
+    H::Config: Clone,
     P: Policy
 {
     /// Create a new `Scheduler` from its components.
@@ -1145,9 +1146,10 @@ where
                                     )];
                                     let added =
                                         vec![(item.clone(), origin.clone())];
+                                    let config = self.config.clone();
 
                                     self.state = SchedState::Single {
-                                        record: Record::new(&self.config, now),
+                                        record: Record::new(config, now),
                                         origin: origin,
                                         latest: now,
                                         single: item
@@ -1189,8 +1191,8 @@ where
                                             item.clone(),
                                             origin.clone()
                                         )];
-                                        let record =
-                                            Record::new(&self.config, now);
+                                        let config = self.config.clone();
+                                        let record = Record::new(config, now);
 
                                         self.state = SchedState::Single {
                                             record: record,
@@ -1207,9 +1209,10 @@ where
                             SchedState::Uninit => {
                                 let added =
                                     vec![(item.clone(), origin.clone())];
+                                let config = self.config.clone();
 
                                 self.state = SchedState::Single {
-                                    record: Record::new(&self.config, now),
+                                    record: Record::new(config, now),
                                     latest: now,
                                     single: item,
                                     origin: origin
@@ -1564,17 +1567,21 @@ impl Policy for TestPolicy {
 }
 
 #[cfg(test)]
-impl History for TestHistory {
+impl Create for TestHistory {
     type Config = f32;
+    type CreateError = Infallible;
 
-    fn new(config: &Self::Config) -> Self {
-        TestHistory {
+    fn create(config: Self::Config) -> Result<Self, Self::CreateError> {
+        Ok(TestHistory {
             active: true,
             nretries: 0,
-            score: *config
-        }
+            score: config
+        })
     }
+}
 
+#[cfg(test)]
+impl History for TestHistory {
     fn is_active(&self) -> bool {
         self.active
     }
