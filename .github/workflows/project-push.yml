@@ -17,7 +17,7 @@ permissions: {}
 jobs:
   format:
     name: Format check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -56,7 +56,7 @@ jobs:
 
   check:
     name: Compile warnings
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -93,7 +93,7 @@ jobs:
 
   lint:
     name: Lint check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       checks: write
@@ -133,7 +133,7 @@ jobs:
 
   license:
     name: License header check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -156,7 +156,7 @@ jobs:
 
   dep-branches:
     name: Constellation dependency branch check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:

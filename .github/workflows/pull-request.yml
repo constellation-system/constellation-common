@@ -18,7 +18,7 @@ permissions: {}
 jobs:
   format:
     name: Format check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -57,7 +57,7 @@ jobs:
 
   check:
     name: Compile warnings
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -94,7 +94,7 @@ jobs:
 
   lint:
     name: Lint check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       checks: write
@@ -134,7 +134,7 @@ jobs:
 
   audit:
     name: Dependency audit
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -177,7 +177,7 @@ jobs:
 
   license:
     name: License header check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -200,7 +200,7 @@ jobs:
 
   dep-branches:
     name: Constellation dependency branch check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -234,7 +234,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-26.04, macos-15]
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
@@ -267,7 +267,7 @@ jobs:
         run: sh gen_test_certs.sh
 
       - name: Run tests
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-26.04'
         uses: actions-rs/cargo@v1
         with:
           command: test
@@ -286,7 +286,7 @@ jobs:
           LLVM_PROFILE_FILE: 'target/coverage/${{ runner.os }}_%m_%p.profraw'
 
       - name: Generate coverage report
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-26.04'
         run: |
           llvm-profdata-${{ env.LLVM_VERSION }} merge --sparse target/coverage/*.profraw -o target/coverage/coverage.profdata
           SRCS=""
@@ -322,7 +322,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-26.04, macos-15]
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
@@ -354,7 +354,7 @@ jobs:
         run: sh gen_test_certs.sh
 
       - name: Run tests
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-26.04'
         uses: actions-rs/cargo@v1
         with:
           command: test
@@ -370,7 +370,7 @@ jobs:
   coverage-report:
     name: Generate coverage report
     needs: [test-debug]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       pull-requests: write
     steps:
@@ -379,10 +379,10 @@ jobs:
         with:
           apt: lcov
 
-      - name: Download ubuntu-24.04 coverage
+      - name: Download ubuntu-26.04 coverage
         uses: actions/download-artifact@v4
         with:
-          name: coverage-ubuntu-24.04
+          name: coverage-ubuntu-26.04
 
       - name: Download macos-15 coverage
         uses: actions/download-artifact@v4
@@ -401,7 +401,7 @@ jobs:
   doc:
     name: Generate rustdoc
     needs: [test-debug, test-release]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
