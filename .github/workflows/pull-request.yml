@@ -5,7 +5,7 @@ run-name: Pull request for ${{ github.head_ref }} by ${{ github.actor }}
 env:
   LINT_FLAGS: -W clippy::all -W clippy::pedantic -W clippy::cargo
   RUST_NIGHTLY_TOOLCHAIN: 'nightly-2026-08-14'
-  LLVM_VERSION: 19
+  LLVM_VERSION: 23
 
 on:
   pull_request:
@@ -234,7 +234,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        os: [ubuntu-24.04, macos-14]
+        os: [ubuntu-24.04, macos-15]
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
@@ -276,7 +276,7 @@ jobs:
           LLVM_PROFILE_FILE: 'target/coverage/profile_%m_%p.profraw'
 
       - name: Run tests
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-15'
         uses: actions-rs/cargo@v1
         with:
           command: test
@@ -297,7 +297,7 @@ jobs:
           llvm-cov-${{ env.LLVM_VERSION }} export --format=lcov --ignore-filename-regex="$HOME/.cargo/*|/rustc/" --instr-profile=target/coverage/coverage.profdata `echo $TESTBINS` `echo $SRCS` > target/coverage/${{ runner.os }}-coverage.lcov
 
       - name: Generate coverage report
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-15'
         run: |
           /opt/homebrew/opt/llvm/bin/llvm-profdata merge --sparse target/coverage/*.profraw -o target/coverage/coverage.profdata
           SRCS=""
@@ -322,7 +322,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        os: [ubuntu-24.04, macos-14]
+        os: [ubuntu-24.04, macos-15]
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
@@ -361,7 +361,7 @@ jobs:
           args: --release
 
       - name: Run tests
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-15'
         uses: actions-rs/cargo@v1
         with:
           command: test
@@ -384,10 +384,10 @@ jobs:
         with:
           name: coverage-ubuntu-24.04
 
-      - name: Download macos-14 coverage
+      - name: Download macos-15 coverage
         uses: actions/download-artifact@v4
         with:
-          name: coverage-macos-14
+          name: coverage-macos-15
 
       - name: Merge lcov files
         run: lcov -a Linux-coverage.lcov -t linux -a macOS-coverage.lcov -t macos -o coverage.lcov

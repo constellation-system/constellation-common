@@ -5,7 +5,7 @@ run-name: Pull request for ${{ github.head_ref }} to ${{ github.base_ref }} by $
 env:
   LINT_FLAGS: -W clippy::all -W clippy::pedantic -W clippy::cargo
   RUST_NIGHTLY_TOOLCHAIN: 'nightly-2026-08-14'
-  LLVM_VERSION: 19
+  LLVM_VERSION: 23
 
 on:
   pull_request:
