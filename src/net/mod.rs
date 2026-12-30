@@ -434,6 +434,14 @@ pub trait DatagramXfrm {
     ) -> Result<(usize, Self::PeerAddr), Self::Error>;
 }
 
+/// Trait for [`DatagramXfrm`] instances that can be created from
+/// whole cloth, from a configuration object.
+pub trait DatagramXfrmCreate:
+    DatagramXfrm + CreateWithParam<Self::CreateParam> {
+    /// Type of parameters used to create this transformer.
+    type CreateParam;
+}
+
 /// Trait for recovering parameters from a [`DatagramXfrm`] and a socket.
 pub trait DatagramXfrmCreateParam: DatagramXfrm {
     /// Type of sockets from which to obtain parameters.
@@ -831,20 +839,28 @@ where
     }
 }
 
-impl<Addr> CreateWithParam<Addr> for PassthruDatagramXfrm<Addr>
+impl<Addr> CreateWithParam<PassthruDatagramXfrmParam>
+    for PassthruDatagramXfrm<Addr>
 where
     Addr: Clone + Display + Eq + Send
 {
-    type Config = PassthruDatagramXfrmParam;
+    type Config = Addr;
     type CreateError = Infallible;
 
     #[inline]
     fn create(
-        _param: PassthruDatagramXfrmParam,
-        _addr: Addr
+        _addr: Addr,
+        _param: PassthruDatagramXfrmParam
     ) -> Result<Self, Infallible> {
         Ok(PassthruDatagramXfrm::default())
     }
+}
+
+impl<Addr> DatagramXfrmCreate for PassthruDatagramXfrm<Addr>
+where
+    Addr: Clone + Debug + Display + Eq + Hash + Send
+{
+    type CreateParam = PassthruDatagramXfrmParam;
 }
 
 impl IPEndpointAddr {

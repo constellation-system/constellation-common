@@ -25,8 +25,6 @@
 
 use std::convert::Infallible;
 use std::marker::PhantomData;
-use std::sync::Arc;
-use std::sync::Mutex;
 
 use crate::config::Create;
 
