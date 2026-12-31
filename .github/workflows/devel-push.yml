@@ -299,7 +299,7 @@ jobs:
       - name: Generate coverage report
         if: matrix.os == 'macos-26'
         run: |
-          /opt/homebrew/opt/llvm/bin/llvm-profdata merge --sparse target/coverage/*.profraw -o target/coverage/coverage.profdata
+          /opt/homebrew/opt/llvm/bin/llvm-profdata-${{ env.LLVM_VERSION }} merge --sparse target/coverage/*.profraw -o target/coverage/coverage.profdata
           SRCS=""
           for f in `find src -type f -regex ".*\.rs"`; do SRCS+="$f "; done
           TESTBINS=""
