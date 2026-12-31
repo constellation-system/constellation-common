@@ -261,7 +261,7 @@ jobs:
         uses: ConorMacBride/install-package@v1
         with:
           apt: libkrb5-dev llvm-${{ env.LLVM_VERSION }}
-          brew: llvm
+          brew: llvm@${{ env.LLVM_VERSION }}
 
       - name: Generate test certificates
         run: sh gen_test_certs.sh
