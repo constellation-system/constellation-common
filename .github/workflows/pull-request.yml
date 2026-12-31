@@ -235,7 +235,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        os: [ubuntu-26.04, macos-15]
+        os: [ubuntu-26.04, macos-26]
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
@@ -277,7 +277,7 @@ jobs:
           LLVM_PROFILE_FILE: 'target/coverage/profile_%m_%p.profraw'
 
       - name: Run tests
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-26'
         uses: actions-rs/cargo@v1
         with:
           command: test
@@ -298,7 +298,7 @@ jobs:
           llvm-cov-${{ env.LLVM_VERSION }} export --format=lcov --ignore-filename-regex="$HOME/.cargo/*|/rustc/" --instr-profile=target/coverage/coverage.profdata `echo $TESTBINS` `echo $SRCS` > target/coverage/${{ runner.os }}-coverage.lcov
 
       - name: Generate coverage report
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-26'
         run: |
           /opt/homebrew/opt/llvm/bin/llvm-profdata merge --sparse target/coverage/*.profraw -o target/coverage/coverage.profdata
           SRCS=""
@@ -323,7 +323,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        os: [ubuntu-26.04, macos-15]
+        os: [ubuntu-26.04, macos-26]
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
@@ -362,7 +362,7 @@ jobs:
           args: --release
 
       - name: Run tests
-        if: matrix.os == 'macos-15'
+        if: matrix.os == 'macos-26'
         uses: actions-rs/cargo@v1
         with:
           command: test
@@ -385,10 +385,10 @@ jobs:
         with:
           name: coverage-ubuntu-26.04
 
-      - name: Download macos-15 coverage
+      - name: Download macos-26 coverage
         uses: actions/download-artifact@v4
         with:
-          name: coverage-macos-15
+          name: coverage-macos-26
 
       - name: Merge lcov files
         run: lcov -a Linux-coverage.lcov -t linux -a macOS-coverage.lcov -t macos -o coverage.lcov
