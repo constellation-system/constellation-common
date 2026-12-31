@@ -5,6 +5,7 @@ run-name: Push to devel by ${{ github.actor }}
 env:
   LINT_FLAGS: -W clippy::all -W clippy::pedantic -W clippy::cargo
   RUST_NIGHTLY_TOOLCHAIN: 'nightly-2026-08-14'
+  RUST_STABLE_TOOLCHAIN: 1.97.1
   LLVM_VERSION: 22
 
 on:
@@ -77,7 +78,7 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           profile: minimal
           override: true
 
@@ -115,7 +116,7 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           profile: minimal
           override: true
           components: clippy
@@ -154,7 +155,7 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           profile: minimal
           override: true
 
@@ -252,7 +253,7 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           profile: minimal
           override: true
 
@@ -340,7 +341,7 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           profile: minimal
           override: true
 
@@ -390,7 +391,7 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           profile: minimal
           override: true
 
