@@ -5,7 +5,7 @@ run-name: Push to devel by ${{ github.actor }}
 env:
   LINT_FLAGS: -W clippy::all -W clippy::pedantic -W clippy::cargo
   RUST_NIGHTLY_TOOLCHAIN: 'nightly-2026-08-14'
-  LLVM_VERSION: 23
+  LLVM_VERSION: 22
 
 on:
   push:
@@ -259,7 +259,7 @@ jobs:
       - name: Install GSSAPI development and LLVM-${{ env.LLVM_VERSION }}
         uses: ConorMacBride/install-package@v1
         with:
-          apt: libkrb5-dev llvm
+          apt: libkrb5-dev llvm-${{ env.LLVM_VERSION }}
           brew: llvm
 
       - name: Generate test certificates
