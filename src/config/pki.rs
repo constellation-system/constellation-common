@@ -1,4 +1,4 @@
-// Copyright © 2024-25 The Johns Hopkins Applied Physics Laboratory LLC.
+// Copyright © 2024-26 The Johns Hopkins Applied Physics Laboratory LLC.
 //
 // This program is free software: you can redistribute it and/or
 // modify it under the terms of the GNU Affero General Public License,
@@ -40,6 +40,8 @@ use openssl::error::ErrorStack;
 #[cfg(feature = "openssl")]
 use openssl::ssl::SslFiletype;
 #[cfg(feature = "openssl")]
+use openssl::x509::X509PurposeId;
+#[cfg(feature = "openssl")]
 use openssl::x509::store::X509Lookup;
 #[cfg(feature = "openssl")]
 use openssl::x509::store::X509Store;
@@ -51,8 +53,6 @@ use openssl::x509::verify::X509CheckFlags;
 use openssl::x509::verify::X509VerifyFlags;
 #[cfg(feature = "openssl")]
 use openssl::x509::verify::X509VerifyParam;
-#[cfg(feature = "openssl")]
-use openssl::x509::X509PurposeId;
 use serde::Deserialize;
 use serde::Serialize;
 #[cfg(feature = "openssl")]
@@ -101,7 +101,7 @@ pub enum X509VerifyFlag {
     NoCheckTime
 }
 
-/// Errors that can occur while loading a [PKITrustRoot].
+/// Errors that can occur while loading a [`PKITrustRoot`].
 #[derive(Debug)]
 pub enum PKITrustRootLoadError {
     #[cfg(feature = "openssl")]
@@ -111,9 +111,9 @@ pub enum PKITrustRootLoadError {
         error: ErrorStack
     },
     #[cfg(feature = "openssl")]
-    /// A bad [SystemTime] value was specified.
+    /// A bad [`SystemTime`] value was specified.
     BadTime {
-        /// The bad [SystemTime].
+        /// The bad [`SystemTime`].
         time: SystemTime
     },
     /// No root certificates were found.
@@ -306,6 +306,22 @@ impl PKITrustRoot {
     /// The arguments of this function correspond to similarly-named
     /// fields in the YAML format.  See documentation for details.
     ///
+    /// # Parameters
+    ///
+    /// - `dirs`: Directories in which to search for certificates and CRLs.
+    ///
+    /// - `certs`: Direct paths to certificates.
+    ///
+    /// - `crls`: Direct paths to CRLs.
+    ///
+    /// - `verify_flags`: Certificate verification flags to use.
+    ///
+    /// - `host_flags`: Host flags to use.
+    ///
+    /// - `auth_lvl`: Level of certificate checking to use.
+    ///
+    /// - `verify_depth`: Maximum depth at which to verify signers.
+    ///
     /// # Examples
     ///
     /// The following example shows the equivalence between this
@@ -351,7 +367,7 @@ impl PKITrustRoot {
     ///         #[cfg(feature = "openssl")]
     ///         Some(16)
     ///     ),
-    ///     serde_yaml::from_str(yaml).unwrap()
+    ///     yaml_serde::from_str(yaml).unwrap()
     /// );
     /// ```
     #[inline]
@@ -688,28 +704,31 @@ impl PKITrustRoot {
     }
 
     #[cfg(feature = "openssl")]
-    /// Generate an OpenSSL [X509Store] from this configuration.
+    /// Generate an OpenSSL [`X509Store`] from this configuration.
     ///
-    /// This create a new [X509Store] and then use the configuration
+    /// This create a new [`X509Store`] and then use the configuration
     /// information in this object as arguments to its corresponding
     /// configuration functions.  The resulting object is then usable
     /// as a trust store.
     ///
-    /// The `verify_time` parameter optionally sets the time that will
-    /// be checked against certificate validity and expiry times.  The
-    /// `endpoint` parameter supplied an [IPEndpointAddr] used to check
-    /// certificates, if one exists.  The `purpose` parameter is a
-    /// [X509PurposeId] giving the trust store's role.
-    ///
-    /// Additionally, the [X509Store] will be configured in the
+    /// Additionally, the [`X509Store`] will be configured in the
     /// following ways:
     ///
     /// - The minimum protocol version will be set to TLS 1.3
     ///
+    /// # Parameters
+    ///
+    /// - `verify_time`: The time that will be checked against certificate
+    ///   validity and expiry times.
+    ///
+    /// - `endpoint`: An [`IPEndpointAddr`] used to check certificates.
+    ///
+    /// - `purpose`: An [`X509PurposeId`] giving the trust store's role.
+    ///
     /// # Examples
     ///
     /// The following example demonstrates loading a YAML
-    /// configuration, then using it to configure an [X509Store]:
+    /// configuration, then using it to configure an [`X509Store`]:
     ///
     /// ```
     /// # use constellation_common::config::pki::PKITrustRoot;
@@ -718,7 +737,7 @@ impl PKITrustRoot {
     /// #
     /// let yaml = concat!(
     ///     "root-certs:\n",
-    ///     "  - test/data/certs/server/ca_cert.pem\n",
+    ///     "  - tests/data/certs/server/ca_cert.pem\n",
     ///     "crls: []\n",
     ///     "verify-flags:\n",
     ///     "  - EXPLICIT_POLICY\n",
@@ -729,7 +748,7 @@ impl PKITrustRoot {
     ///     "auth-level: 4\n",
     ///     "verify-depth: 16\n"
     /// );
-    /// let conf: PKITrustRoot = serde_yaml::from_str(yaml).unwrap();
+    /// let conf: PKITrustRoot = yaml_serde::from_str(yaml).unwrap();
     ///
     /// conf.load(None, Some(&IPEndpointAddr::name(String::from("test"))),
     ///           X509PurposeId::SSL_CLIENT)
@@ -800,21 +819,23 @@ impl PKITrustRoot {
     }
 
     #[cfg(feature = "openssl")]
-    /// Generate an OpenSSL [X509Store] for SSL clients from this
+    /// Generate an OpenSSL [`X509Store`] for SSL clients from this
     /// configuration.
     ///
-    /// This create a new [X509Store] and then use the configuration
+    /// This create a new [`X509Store`] and then use the configuration
     /// information in this object as arguments to its corresponding
     /// configuration functions.  The resulting object is then usable
     /// as a trust store.
     ///
-    /// The `verify_time` parameter optionally sets the time that will
-    /// be checked against certificate validity and expiry times.
-    ///
-    /// Additionally, the [X509Store] will be configured in the
+    /// Additionally, the [`X509Store`] will be configured in the
     /// following ways:
     ///
     /// - The minimum protocol version will be set to TLS 1.3
+    ///
+    /// # Parameters
+    ///
+    /// - `verify_time`: The time that will be checked against certificate
+    ///   validity and expiry times.
     #[inline]
     pub fn load_server(
         &self,
@@ -824,23 +845,25 @@ impl PKITrustRoot {
     }
 
     #[cfg(feature = "openssl")]
-    /// Generate an OpenSSL [X509Store] for SSL servers from this
+    /// Generate an OpenSSL [`X509Store`] for SSL servers from this
     /// configuration.
     ///
-    /// This create a new [X509Store] and then use the configuration
+    /// This create a new [`X509Store`] and then use the configuration
     /// information in this object as arguments to its corresponding
     /// configuration functions.  The resulting object is then usable
     /// as a trust store.
     ///
-    /// The `verify_time` parameter optionally sets the time that will
-    /// be checked against certificate validity and expiry times.  The
-    /// `endpoint` parameter supplied an [IPEndpointAddr] used to check
-    /// certificates.
-    ///
-    /// Additionally, the [X509Store] will be configured in the
+    /// Additionally, the [`X509Store`] will be configured in the
     /// following ways:
     ///
     /// - The minimum protocol version will be set to TLS 1.3
+    ///
+    /// # Parameters
+    ///
+    /// - `verify_time`: The time that will be checked against certificate
+    ///   validity and expiry times.
+    ///
+    /// - `endpoint`: An [`IPEndpointAddr`] used to check certificates.
     #[inline]
     pub fn load_client(
         &self,
@@ -851,23 +874,25 @@ impl PKITrustRoot {
     }
 
     #[cfg(feature = "openssl")]
-    /// Generate an OpenSSL [X509Store] for SSL peers from this
+    /// Generate an OpenSSL [`X509Store`] for SSL peers from this
     /// configuration.
     ///
-    /// This create a new [X509Store] and then use the configuration
+    /// This create a new [`X509Store`] and then use the configuration
     /// information in this object as arguments to its corresponding
     /// configuration functions.  The resulting object is then usable
     /// as a trust store.
     ///
-    /// The `verify_time` parameter optionally sets the time that will
-    /// be checked against certificate validity and expiry times.  The
-    /// `endpoint` parameter supplied an [IPEndpointAddr] used to check
-    /// certificates.
-    ///
-    /// Additionally, the [X509Store] will be configured in the
+    /// Additionally, the [`X509Store`] will be configured in the
     /// following ways:
     ///
     /// - The minimum protocol version will be set to TLS 1.3
+    ///
+    /// # Parameters
+    ///
+    /// - `verify_time`: The time that will be checked against certificate
+    ///   validity and expiry times.
+    ///
+    /// - `endpoint`: An [`IPEndpointAddr`] used to check certificates.
     #[inline]
     pub fn load_peer(
         &self,
@@ -1043,7 +1068,7 @@ fn test_deserialize_cfg_dir() {
         verify_depth: None
     };
 
-    let actual = serde_yaml::from_str(yaml).unwrap();
+    let actual = yaml_serde::from_str(yaml).unwrap();
 
     assert_eq!(expected, actual)
 }
@@ -1072,7 +1097,7 @@ fn test_deserialize_cfg_dir_certs() {
         verify_depth: None
     };
 
-    let actual = serde_yaml::from_str(yaml).unwrap();
+    let actual = yaml_serde::from_str(yaml).unwrap();
 
     assert_eq!(expected, actual)
 }
@@ -1101,7 +1126,7 @@ fn test_deserialize_cfg_dir_crls() {
         verify_depth: None
     };
 
-    let actual = serde_yaml::from_str(yaml).unwrap();
+    let actual = yaml_serde::from_str(yaml).unwrap();
 
     assert_eq!(expected, actual)
 }
@@ -1129,7 +1154,7 @@ fn test_deserialize_cfg_certs_dir_empty_crls() {
         verify_depth: None
     };
 
-    let actual = serde_yaml::from_str(yaml).unwrap();
+    let actual = yaml_serde::from_str(yaml).unwrap();
 
     assert_eq!(expected, actual)
 }
@@ -1156,7 +1181,7 @@ fn test_deserialize_cfg_dir_certs_auth_level() {
         verify_depth: None
     };
 
-    let actual = serde_yaml::from_str(yaml).unwrap();
+    let actual = yaml_serde::from_str(yaml).unwrap();
 
     assert_eq!(expected, actual)
 }
@@ -1188,7 +1213,7 @@ fn test_deserialize_cfg_dir_certs_verify_flags() {
         verify_depth: None
     };
 
-    let actual = serde_yaml::from_str(yaml).unwrap();
+    let actual = yaml_serde::from_str(yaml).unwrap();
 
     assert_eq!(expected, actual)
 }
@@ -1200,10 +1225,10 @@ fn test_load_trust_root_single_no_crl() {
 
     let yaml = concat!(
         "root-certs:\n",
-        "  - test/data/certs/client/ca_cert.pem\n",
+        "  - tests/data/certs/client/ca_cert.pem\n",
         "crls: []\n"
     );
-    let root: PKITrustRoot = serde_yaml::from_str(yaml).unwrap();
+    let root: PKITrustRoot = yaml_serde::from_str(yaml).unwrap();
     let name = String::from("test-client.nowhere.com");
     let endpoint = IPEndpointAddr::name(name);
 
@@ -1217,11 +1242,11 @@ fn test_load_trust_root_two_no_crl() {
 
     let yaml = concat!(
         "root-certs:\n",
-        "  - test/data/certs/client/ca_cert.pem\n",
-        "  - test/data/certs/server/ca_cert.pem\n",
+        "  - tests/data/certs/client/ca_cert.pem\n",
+        "  - tests/data/certs/server/ca_cert.pem\n",
         "crls: []\n"
     );
-    let root: PKITrustRoot = serde_yaml::from_str(yaml).unwrap();
+    let root: PKITrustRoot = yaml_serde::from_str(yaml).unwrap();
     let name = String::from("test-client.nowhere.com");
     let endpoint = IPEndpointAddr::name(name);
 
@@ -1234,8 +1259,8 @@ fn test_load_trust_root_dir_no_crl() {
     init();
 
     let yaml =
-        concat!("dirs:\n", "  - test/data/certs/client/\n", "crls: []\n");
-    let root: PKITrustRoot = serde_yaml::from_str(yaml).unwrap();
+        concat!("dirs:\n", "  - tests/data/certs/client/\n", "crls: []\n");
+    let root: PKITrustRoot = yaml_serde::from_str(yaml).unwrap();
     let name = String::from("test-client.nowhere.com");
     let endpoint = IPEndpointAddr::name(name);
 
@@ -1249,12 +1274,12 @@ fn test_load_trust_root_dir_certs_auth_level() {
 
     let yaml = concat!(
         "root-certs:\n",
-        "  - test/data/certs/server/ca_cert.pem\n",
+        "  - tests/data/certs/server/ca_cert.pem\n",
         "dirs:\n",
-        "  - test/data/certs/client/\n",
+        "  - tests/data/certs/client/\n",
         "auth-level: 3\n"
     );
-    let root: PKITrustRoot = serde_yaml::from_str(yaml).unwrap();
+    let root: PKITrustRoot = yaml_serde::from_str(yaml).unwrap();
     let name = String::from("test-server.nowhere.com");
     let endpoint = IPEndpointAddr::name(name);
 
@@ -1268,14 +1293,14 @@ fn test_load_trust_root_dir_certs_verify_flags() {
 
     let yaml = concat!(
         "root-certs:\n",
-        "  - test/data/certs/server/ca_cert.pem\n",
+        "  - tests/data/certs/server/ca_cert.pem\n",
         "dirs:\n",
-        "  - test/data/certs/client/\n",
+        "  - tests/data/certs/client/\n",
         "verify-flags:\n",
         "  - CRL_CHECK_ALL\n",
         "  - EXPLICIT_POLICY\n"
     );
-    let root: PKITrustRoot = serde_yaml::from_str(yaml).unwrap();
+    let root: PKITrustRoot = yaml_serde::from_str(yaml).unwrap();
     let name = String::from("test-server.nowhere.com");
     let endpoint = IPEndpointAddr::name(name);
 

@@ -1,4 +1,4 @@
-// Copyright © 2024-25 The Johns Hopkins Applied Physics Laboratory LLC.
+// Copyright © 2024-26 The Johns Hopkins Applied Physics Laboratory LLC.
 //
 // This program is free software: you can redistribute it and/or
 // modify it under the terms of the GNU Affero General Public License,
@@ -16,20 +16,173 @@
 // License along with this program.  If not, see
 // <https://www.gnu.org/licenses/>.
 
+//! Structured representation of versions.
+//!
+//! This module contains types for representing versions and ranges of
+//! versions.  The primary types of interest are:
+//!
+//! - [`Version`]: Representation of a simple numerical version of the form
+//!   `major.minor.subminor`.  This is suitable for most programmatic uses.
+//!
+//! - [`FullVersion`]: Representation of a version with additional annotations,
+//!   such as release candidacy.
+//!
+//! - [`VersionRange`]: Representation of a range of `Version`s, with
+//!   version-matching capability.
+//!
+//! Each of these types can be parsed from strings, permitting easy
+//! representation in a configuration file.  The `Version` type also
+//! has an ASN.1 representation and a [`PERCodec`] instance, allowing
+//! it to be serialized and deserialized.
+
 use std::cmp::Ordering;
+use std::convert::TryFrom;
 use std::fmt::Display;
 use std::fmt::Error;
 use std::fmt::Formatter;
 use std::string::ToString;
 
 use crate::codec::per::PERCodec;
+/// Representation of a simple version consisting of a
+/// `major.minor.subminor` triple.
+///
+/// This representation is a standard form used in software versioning
+/// for decades.  The "semantic versioning" scheme is the latest
+/// iteration of this scheme.  In this scheme, a `Version` consists of
+/// three numerical components:
+///
+/// - **Major**: Represents significant or breaking changes without
+///   expectation of back-compatibility, generally requiring significant
+///   effort to update dependencies.
+///
+/// - **Minor**: Represents new features, significant changes in behavior,
+///   and structural fixes that maintain backward compatibility.
+///
+/// - **Sub-minor**: Also called "patch".  Represents minor fixes,
+///   performance improvements, and other changes that should maintain both
+///   API and beharioral compatibility.
+///
+/// # Limitations
+///
+/// This type imposes range limits on these numbers in order to
+/// facilitate binary representations:
+///
+/// - Major: `[0 .. 1023]`
+/// - Minor: `[0 .. 1023]`
+/// - Subminor: `[0 .. 4095]`
+///
+/// # Representations
+///
+/// A `Version` has two representations from which it can be created:
+///
+/// - [`VersionConfig`](crate::config::VersionConfig): `Version` has
+///   [`From`] and [`Into`] instances with `VersionConfig`.  The latter can
+///   be parsed from a string, permitting easy use in a configuration file.
+///
+/// - [`VersionPERCodec`]: A [`PERCodec`] instance, `VersionPERCodec` can
+///   be used to serialize and deserialize a `Version` as a dense binary
+///   format, suitable for storage and network communications.
+///
+/// ## ASN.1 Representation
+///
+/// This type is generated from the following ASN.1 representation:
+///
+/// ```asn1
+/// Version ::= SEQUENCE {
+///     major INTEGER (0 .. 1023),
+///     minor INTEGER (0 .. 1023),
+///     sub INTEGER(0 .. 4095)
+/// }
+/// ```
 pub use crate::generated::version::Version;
+/// Representation of a range of [`Version`]s.
+///
+/// This type describes a range of `Version`s and provides
+/// functionality for checking if a `Version` falls within the range.
+/// This is useful for checking versions as part of a protocol, or for
+/// other similar uses.
+///
+/// # Representations
+///
+/// A `VersionRange` has [`From`] and [`Into`] instances with
+/// `VersionRangeConfig`.  The latter can be parsed from a string,
+/// permitting easy use in a configuration file.
+///
+/// ## ASN.1 Representation
+///
+/// This type is generated from the following ASN.1 representation:
+///
+/// ```asn1
+/// VersionRange ::= SEQUENCE {
+///     lower VersionRangeElem OPTIONAL,
+///     upper VersionRangeElem OPTIONAL
+/// }
+/// ```
+///
+/// See [`VersionRangeElem`] for its ASN.1 representation.
 pub use crate::generated::version::VersionRange;
+/// Representation of a [`VersionRange`] element, which serves as
+/// one of the two endpoints to the range.
+///
+/// # ASN.1 Representation
+///
+/// This type is generated from the following ASN.1 representation:
+///
+/// ```asn1
+/// VersionRangeElem ::= CHOICE {
+///     Major VersionRangeElemMajor,
+///     Minor VersionRangeElemMinor,
+///     Sub VersionRangeElemSub
+/// }
+/// ```
+///
+/// See [`VersionRangeElemMajor`], [`VersionRangeElemMinor`], and
+/// [`VersionRangeElemSub`] for their ASN.1 representations.
 pub use crate::generated::version::VersionRangeElem;
+/// Representation of a [`VersionRangeElem`] element that matches only
+/// the major number.
+///
+/// # ASN.1 Representation
+///
+/// This type is generated from the following ASN.1 representation:
+///
+/// ```asn1
+/// VersionRangeElemMajor ::= SEQUENCE {
+///     major INTEGER (0 .. 1023)
+/// }
+/// ```
 pub use crate::generated::version::VersionRangeElemMajor;
+/// Representation of a [`VersionRangeElem`] element that matches the
+/// major and minor numbers.
+///
+/// # ASN.1 Representation
+///
+/// This type is generated from the following ASN.1 representation:
+///
+/// ```asn1
+/// VersionRangeElemMinor ::= SEQUENCE {
+///     major INTEGER (0 .. 1023),
+///     minor INTEGER (0 .. 1023)
+/// }
+/// ```
 pub use crate::generated::version::VersionRangeElemMinor;
+/// Representation of a [`VersionRangeElem`] element that matches all of
+/// the major, minor and sub-minor numbers.
+///
+/// # ASN.1 Representation
+///
+/// This type is generated from the following ASN.1 representation:
+///
+/// ```asn1
+/// VersionRangeElemSub ::= SEQUENCE {
+///     major INTEGER (0 .. 1023),
+///     minor INTEGER (0 .. 1023),
+///     sub INTEGER(0 .. 4095)
+/// }
+/// ```
 pub use crate::generated::version::VersionRangeElemSub;
 
+/// [`PERCodec`] for encoding and decoding [`Version`]s.
 pub type VersionPERCodec = PERCodec<Version, 32>;
 
 /// Suffixes attached to a version, indicating the stage of the
@@ -71,8 +224,19 @@ pub enum VersionSuffix {
 /// Full application version.
 ///
 /// This is a full version, intended for use by applications.  It
-/// includes additional information not meant to be sent over a
-/// network or compared for compatibility determinations.
+/// includes additional information intended for human readers and not
+/// meant to be sent over a network or compared for compatibility
+/// determinations.
+///
+/// A `FullVersion` consists of the following information:
+///
+/// - **Prefix**: An informational string, often used to denote special build
+///   parameters, certifications, or constraints.  This is optional.
+///
+/// - **Version Number**: A [`Version`], representing the core version.
+///
+/// - **Suffix**: A [`VersionSuffix`], denoting the stage in the development
+///   cycle  This is optional.
 pub struct FullVersion {
     /// Informational prefix, added to indicate special status or options.
     ///
@@ -84,7 +248,31 @@ pub struct FullVersion {
     suffix: Option<VersionSuffix>
 }
 
+/// Error representing an invalid version string representation.
+#[derive(Debug)]
+pub struct BadVersionString(String);
+
+/// Error representing an invalid version range string representation.
+#[derive(Debug)]
+pub struct BadVersionRangeString(String);
+
+/// Error representing an invalid range element string representation.
+#[derive(Debug)]
+pub struct BadVersionRangeElemString(String);
+
 impl FullVersion {
+    /// Create a `FullVersion` from its components.
+    ///
+    /// # Parameters
+    ///
+    /// - `prefix`: The version prefix, or `None`.  This is an informational
+    ///   string, often used to denote special build parameters, certifications,
+    ///   or constraints.
+    ///
+    /// - `version`: The version number.  This represents the core version.
+    ///
+    /// - `suffix`: The version suffix, or `None`.  This denotes the stage in
+    ///   the development cycle.
     #[inline]
     pub const fn new(
         prefix: Option<&'static str>,
@@ -98,16 +286,24 @@ impl FullVersion {
         }
     }
 
+    /// Get the version prefix, if there is one.
+    ///
+    /// This is an informational string, often used to denote special
+    /// build parameters, certifications, or constraints.
     #[inline]
     pub const fn prefix(&self) -> Option<&'static str> {
         self.prefix
     }
 
+    /// Get the core version.
     #[inline]
     pub const fn core_version(&self) -> &Version {
         &self.version
     }
 
+    /// Get the version suffix.
+    ///
+    /// This denotes the stage in the development cycle.
     #[inline]
     pub const fn suffix(&self) -> Option<&VersionSuffix> {
         self.suffix.as_ref()
@@ -116,6 +312,20 @@ impl FullVersion {
 
 impl Version {
     /// Create a new `Version` from the version components.
+    ///
+    /// # Parameters
+    ///
+    /// - `major`: Major version number.  This represents significant or
+    ///   breaking changes without expectation of back-compatibility, generally
+    ///   requiring significant effort to update dependencies.
+    ///
+    /// - `minor`: Minor version number.  This represents new features,
+    ///   significant changes in behavior, and structural fixes that maintain
+    ///   backward compatibility.
+    ///
+    /// - `sub`: Sub-minor version number.  This represents minor fixes,
+    ///   performance improvements, and other changes that should maintain both
+    ///   API and beharioral compatibility.
     #[inline]
     pub const fn new(
         major: u16,
@@ -123,6 +333,109 @@ impl Version {
         sub: u16
     ) -> Self {
         Version {
+            major: major,
+            minor: minor,
+            sub: sub
+        }
+    }
+
+    /// Get the major version number.
+    ///
+    /// This represents significant or breaking changes without
+    /// expectation of back-compatibility, generally requiring
+    /// significant effort to update dependencies.
+    #[inline]
+    pub const fn major(&self) -> u16 {
+        self.major
+    }
+
+    /// Get the minor version number.
+    ///
+    /// This represents new features, significant changes in behavior,
+    /// and structural fixes that maintain backward compatibility.
+    #[inline]
+    pub const fn minor(&self) -> u16 {
+        self.minor
+    }
+
+    /// Get the sub-minor version number.
+    ///
+    /// This represents minor fixes, performance improvements, and
+    /// other changes that should maintain both API and beharioral
+    /// compatibility.
+    #[inline]
+    pub const fn sub(&self) -> u16 {
+        self.sub
+    }
+}
+
+impl VersionRangeElemMajor {
+    /// Create a new `VersionRangeElemMajor` from the version components.
+    ///
+    /// # Parameters
+    ///
+    /// - `major`: The major version number.
+    #[inline]
+    pub const fn new(major: u16) -> Self {
+        VersionRangeElemMajor { major: major }
+    }
+
+    /// Get the major version number.
+    #[inline]
+    pub const fn major(&self) -> u16 {
+        self.major
+    }
+}
+
+impl VersionRangeElemMinor {
+    /// Create a new `VersionRangeElemMinor` from the version components.
+    ///
+    /// # Parameters
+    ///
+    /// - `major`: The major version number.
+    ///
+    /// - `minor`: The minor version number.
+    #[inline]
+    pub const fn new(
+        major: u16,
+        minor: u16
+    ) -> Self {
+        VersionRangeElemMinor {
+            major: major,
+            minor: minor
+        }
+    }
+
+    /// Get the major version number.
+    #[inline]
+    pub const fn major(&self) -> u16 {
+        self.major
+    }
+
+    /// Get the minor version number.
+    #[inline]
+    pub const fn minor(&self) -> u16 {
+        self.minor
+    }
+}
+
+impl VersionRangeElemSub {
+    /// Create a new `VersionRangeElemSub` from the version components.
+    ///
+    /// # Parameters
+    ///
+    /// - `major`: The major version number.
+    ///
+    /// - `minor`: The minor version number.
+    ///
+    /// - `sub`: The sub-minor version number.
+    #[inline]
+    pub const fn new(
+        major: u16,
+        minor: u16,
+        sub: u16
+    ) -> Self {
+        VersionRangeElemSub {
             major: major,
             minor: minor,
             sub: sub
@@ -148,104 +461,74 @@ impl Version {
     }
 }
 
-impl VersionRangeElemMajor {
-    /// Create a new `VersionRangeElemMajor` from the version components.
-    #[inline]
-    pub fn new(major: u16) -> Self {
-        VersionRangeElemMajor { major: major }
-    }
-
-    /// Get the major version number.
-    #[inline]
-    pub fn major(&self) -> u16 {
-        self.major
-    }
-}
-
-impl VersionRangeElemMinor {
-    /// Create a new `VersionRangeElemMinor` from the version components.
-    #[inline]
-    pub fn new(
-        major: u16,
-        minor: u16
-    ) -> Self {
-        VersionRangeElemMinor {
-            major: major,
-            minor: minor
-        }
-    }
-
-    /// Get the major version number.
-    #[inline]
-    pub fn major(&self) -> u16 {
-        self.major
-    }
-
-    /// Get the minor version number.
-    #[inline]
-    pub fn minor(&self) -> u16 {
-        self.minor
-    }
-}
-
-impl VersionRangeElemSub {
-    /// Create a new `VersionRangeElemSub` from the version components.
-    #[inline]
-    pub fn new(
-        major: u16,
-        minor: u16,
-        sub: u16
-    ) -> Self {
-        VersionRangeElemSub {
-            major: major,
-            minor: minor,
-            sub: sub
-        }
-    }
-
-    /// Get the major version number.
-    #[inline]
-    pub fn major(&self) -> u16 {
-        self.major
-    }
-
-    /// Get the minor version number.
-    #[inline]
-    pub fn minor(&self) -> u16 {
-        self.minor
-    }
-
-    /// Get the sub-minor version number.
-    #[inline]
-    pub fn sub(&self) -> u16 {
-        self.sub
-    }
-}
-
 impl VersionRangeElem {
     /// Create a new `VersionRangeElem` from a major version.
+    ///
+    /// # Parameters
+    ///
+    /// - `major`: The major version number.
     #[inline]
-    pub fn major(major: u16) -> Self {
+    pub const fn major(major: u16) -> Self {
         VersionRangeElem::Major(VersionRangeElemMajor::new(major))
     }
 
     /// Create a new `VersionRangeElem` from a minor version.
+    ///
+    /// # Parameters
+    ///
+    /// - `major`: The major version number.
+    ///
+    /// - `minor`: The minor version number.
     #[inline]
-    pub fn minor(
+    pub const fn minor(
         major: u16,
         minor: u16
     ) -> Self {
         VersionRangeElem::Minor(VersionRangeElemMinor::new(major, minor))
     }
 
-    /// Create a new `VersionRangeElem` from a subminor version.
+    /// Create a new `VersionRangeElem` from a sub-minor version.
+    ///
+    /// # Parameters
+    ///
+    /// - `major`: The major version number.
+    ///
+    /// - `minor`: The minor version number.
+    ///
+    /// - `sub`: The sub-minor version number.
     #[inline]
-    pub fn sub(
+    pub const fn sub(
         major: u16,
         minor: u16,
         sub: u16
     ) -> Self {
         VersionRangeElem::Sub(VersionRangeElemSub::new(major, minor, sub))
+    }
+}
+
+impl VersionRange {
+    /// Check if this `VersionRange` contains a specific [`Version`].
+    ///
+    /// # Parameters
+    ///
+    /// - `version`: The `Version` to check.
+    pub fn contains(
+        &self,
+        version: &Version
+    ) -> bool {
+        if let Some(lower) = &self.lower &&
+            version < lower
+        {
+            return false;
+        }
+
+        if let Some(upper) = &self.upper &&
+            version > upper
+        {
+            return false;
+        }
+
+        true
     }
 }
 
@@ -268,12 +551,53 @@ impl Display for FullVersion {
     }
 }
 
+impl Display for BadVersionString {
+    fn fmt(
+        &self,
+        f: &mut Formatter
+    ) -> Result<(), Error> {
+        write!(f, "bad version string \"{}\"", self.0)
+    }
+}
+
+impl Display for BadVersionRangeString {
+    fn fmt(
+        &self,
+        f: &mut Formatter
+    ) -> Result<(), Error> {
+        write!(f, "bad version range string \"{}\"", self.0)
+    }
+}
+
+impl Display for BadVersionRangeElemString {
+    fn fmt(
+        &self,
+        f: &mut Formatter
+    ) -> Result<(), Error> {
+        write!(f, "bad version range element string \"{}\"", self.0)
+    }
+}
+
 impl Display for Version {
     fn fmt(
         &self,
         f: &mut Formatter
     ) -> Result<(), Error> {
         write!(f, "{}.{}.{}", self.major(), self.minor(), self.sub())
+    }
+}
+
+impl Display for VersionRange {
+    fn fmt(
+        &self,
+        f: &mut Formatter
+    ) -> Result<(), Error> {
+        match (&self.lower, &self.upper) {
+            (Some(lower), Some(upper)) => write!(f, "{}-{}", lower, upper),
+            (Some(lower), None) => write!(f, ">={}", lower),
+            (None, Some(upper)) => write!(f, "<={}", upper),
+            (None, None) => write!(f, "*")
+        }
     }
 }
 
@@ -951,478 +1275,200 @@ impl From<FullVersion> for String {
     }
 }
 
-#[cfg(test)]
-use asn1rs::syn::io::UperWriter;
-#[cfg(test)]
-use asn1rs::syn::Readable;
-#[cfg(test)]
-use asn1rs::syn::Writable;
+impl TryFrom<&'_ str> for Version {
+    type Error = BadVersionString;
 
-#[cfg(test)]
-use crate::codec::DatagramCodec;
+    #[inline]
+    fn try_from(val: &str) -> Result<Version, BadVersionString> {
+        let components: Vec<&str> = val.split(' ').collect();
 
-#[test]
-fn test_version_codec() {
-    let version = Version::new(1, 2, 10);
-    let mut codec = VersionPERCodec::create(()).unwrap();
-    let mut buf = [0; VersionPERCodec::MAX_BYTES];
-    let nencoded = codec.encode(&version, &mut buf[..]).unwrap();
-    let (actual, nbytes) = codec.decode(&buf[..]).unwrap();
+        match components[..] {
+            [major, minor, sub] => {
+                let major: u16 = major
+                    .parse()
+                    .map_err(|_| BadVersionString(val.to_string()))?;
+                let minor: u16 = minor
+                    .parse()
+                    .map_err(|_| BadVersionString(val.to_string()))?;
+                let sub: u16 = sub
+                    .parse()
+                    .map_err(|_| BadVersionString(val.to_string()))?;
 
-    assert_eq!(version, actual);
-    assert_eq!(nencoded, nbytes);
-}
-
-#[test]
-fn test_version_read_write() {
-    let expected = Version::new(1, 2, 3);
-    let mut writer = UperWriter::with_capacity(4);
-
-    expected.write(&mut writer).expect("Expected success");
-
-    let mut reader = writer.as_reader();
-    let actual = Version::read(&mut reader).expect("Expected success");
-
-    assert_eq!(expected, actual);
-}
-
-#[test]
-fn test_version_range_elem_major_read_write() {
-    let expected = VersionRangeElem::major(1);
-    let mut writer = UperWriter::with_capacity(2);
-
-    expected.write(&mut writer).expect("Expected success");
-
-    let mut reader = writer.as_reader();
-    let actual = VersionRangeElem::read(&mut reader).expect("Expected success");
-
-    assert_eq!(expected, actual);
-}
-
-#[test]
-fn test_version_range_elem_minor_read_write() {
-    let expected = VersionRangeElem::minor(1, 2);
-    let mut writer = UperWriter::with_capacity(3);
-
-    expected.write(&mut writer).expect("Expected success");
-
-    let mut reader = writer.as_reader();
-    let actual = VersionRangeElem::read(&mut reader).expect("Expected success");
-
-    assert_eq!(expected, actual);
-}
-
-#[test]
-fn test_version_range_elem_sub_read_write() {
-    let expected = VersionRangeElem::sub(1, 2, 3);
-    let mut writer = UperWriter::with_capacity(5);
-
-    expected.write(&mut writer).expect("Expected success");
-
-    let mut reader = writer.as_reader();
-    let actual = VersionRangeElem::read(&mut reader).expect("Expected success");
-
-    assert_eq!(expected, actual);
-}
-
-#[test]
-fn test_version_eq() {
-    let tests = [
-        ((1, 0, 0), (1, 0, 0), true),
-        ((1, 1, 0), (1, 0, 0), false),
-        ((1, 0, 0), (1, 1, 0), false),
-        ((1, 1, 0), (1, 1, 0), true),
-        ((1, 1, 1), (1, 1, 0), false),
-        ((1, 1, 0), (1, 1, 1), false)
-    ];
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = Version::new(lhs.0, lhs.1, lhs.2);
-        let rhs = Version::new(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
+                Ok(Version {
+                    major: major,
+                    minor: minor,
+                    sub: sub
+                })
+            }
+            _ => Err(BadVersionString(val.to_string()))
+        }
     }
 }
 
-#[test]
-fn test_version_eq_version_range_elem_major() {
-    let tests = [
-        ((1, 0, 0), 2, false),
-        ((2, 0, 0), 2, true),
-        ((3, 0, 0), 2, false),
-        ((1, 1, 0), 2, false),
-        ((2, 1, 0), 2, true),
-        ((3, 1, 0), 2, false),
-        ((1, 0, 1), 2, false),
-        ((2, 0, 1), 2, true),
-        ((3, 0, 1), 2, false),
-        ((1, 1, 1), 2, false),
-        ((2, 1, 1), 2, true),
-        ((3, 1, 1), 2, false)
-    ];
+impl TryFrom<String> for Version {
+    type Error = BadVersionString;
 
-    for (lhs, rhs, expected) in &tests {
-        let lhs = Version::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElemMajor::new(*rhs);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = Version::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElem::major(*rhs);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
+    #[inline]
+    fn try_from(val: String) -> Result<Version, BadVersionString> {
+        Version::try_from(val.as_str())
     }
 }
 
-#[test]
-fn test_version_range_elem_major_eq_version() {
-    let tests = [
-        (2, (1, 0, 0), false),
-        (2, (2, 0, 0), true),
-        (2, (3, 0, 0), false),
-        (2, (1, 1, 0), false),
-        (2, (2, 1, 0), true),
-        (2, (3, 1, 0), false),
-        (2, (1, 0, 1), false),
-        (2, (2, 0, 1), true),
-        (2, (3, 0, 1), false),
-        (2, (1, 1, 1), false),
-        (2, (2, 1, 1), true),
-        (2, (3, 1, 1), false)
-    ];
+impl TryFrom<&'_ str> for VersionRange {
+    type Error = BadVersionRangeString;
 
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMajor::new(*lhs);
-        let rhs = Version::new(rhs.0, rhs.1, rhs.2);
+    #[inline]
+    fn try_from(val: &str) -> Result<VersionRange, BadVersionRangeString> {
+        if val.len() > 2 {
+            match &val[..2] {
+                ">=" => {
+                    let lower = VersionRangeElem::try_from(&val[2..])
+                        .map_err(|_| BadVersionRangeString(val.to_string()))?;
 
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
+                    Ok(VersionRange {
+                        lower: Some(lower),
+                        upper: None
+                    })
+                }
+                "<=" => {
+                    let upper = VersionRangeElem::try_from(&val[2..])
+                        .map_err(|_| BadVersionRangeString(val.to_string()))?;
 
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElem::major(*lhs);
-        let rhs = Version::new(rhs.0, rhs.1, rhs.2);
+                    Ok(VersionRange {
+                        lower: None,
+                        upper: Some(upper)
+                    })
+                }
+                _ => {
+                    let components: Vec<&str> = val.split('-').collect();
 
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-}
+                    match components[..] {
+                        ["*", "*"] => Ok(VersionRange {
+                            lower: None,
+                            upper: None
+                        }),
+                        [lower, "*"] => {
+                            let lower = VersionRangeElem::try_from(lower)
+                                .map_err(|_| {
+                                    BadVersionRangeString(val.to_string())
+                                })?;
 
-#[test]
-fn test_version_eq_version_range_elem_minor() {
-    let tests = [
-        ((1, 0, 0), (2, 1), false),
-        ((2, 0, 0), (2, 1), false),
-        ((3, 0, 0), (2, 1), false),
-        ((1, 1, 0), (2, 1), false),
-        ((2, 1, 0), (2, 1), true),
-        ((3, 1, 0), (2, 1), false),
-        ((1, 1, 1), (2, 1), false),
-        ((2, 1, 1), (2, 1), true),
-        ((3, 1, 1), (2, 1), false),
-        ((1, 2, 0), (2, 1), false),
-        ((2, 2, 0), (2, 1), false),
-        ((3, 2, 0), (2, 1), false)
-    ];
+                            Ok(VersionRange {
+                                lower: Some(lower),
+                                upper: None
+                            })
+                        }
+                        ["*", upper] => {
+                            let upper = VersionRangeElem::try_from(upper)
+                                .map_err(|_| {
+                                    BadVersionRangeString(val.to_string())
+                                })?;
 
-    for (lhs, rhs, expected) in &tests {
-        let lhs = Version::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElemMinor::new(rhs.0, rhs.1);
+                            Ok(VersionRange {
+                                lower: None,
+                                upper: Some(upper)
+                            })
+                        }
+                        [lower, upper] => {
+                            let lower = VersionRangeElem::try_from(lower)
+                                .map_err(|_| {
+                                    BadVersionRangeString(val.to_string())
+                                })?;
+                            let upper = VersionRangeElem::try_from(upper)
+                                .map_err(|_| {
+                                    BadVersionRangeString(val.to_string())
+                                })?;
 
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = Version::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElem::minor(rhs.0, rhs.1);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-}
-
-#[test]
-fn test_version_range_elem_minor_eq_version() {
-    let tests = [
-        ((2, 1), (1, 0, 0), false),
-        ((2, 1), (2, 0, 0), false),
-        ((2, 1), (3, 0, 0), false),
-        ((2, 1), (1, 1, 0), false),
-        ((2, 1), (2, 1, 0), true),
-        ((2, 1), (3, 1, 0), false),
-        ((2, 1), (1, 1, 1), false),
-        ((2, 1), (2, 1, 1), true),
-        ((2, 1), (3, 1, 1), false),
-        ((2, 1), (1, 2, 0), false),
-        ((2, 1), (2, 2, 0), false),
-        ((2, 1), (3, 2, 0), false)
-    ];
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMinor::new(lhs.0, lhs.1);
-        let rhs = Version::new(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElem::minor(lhs.0, lhs.1);
-        let rhs = Version::new(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
+                            Ok(VersionRange {
+                                lower: Some(lower),
+                                upper: Some(upper)
+                            })
+                        }
+                        _ => Err(BadVersionRangeString(val.to_string()))
+                    }
+                }
+            }
+        } else if val == "*" {
+            Ok(VersionRange {
+                upper: None,
+                lower: None
+            })
+        } else {
+            Err(BadVersionRangeString(val.to_string()))
+        }
     }
 }
 
-#[test]
-fn test_version_eq_version_range_elem_sub() {
-    let tests = [
-        ((1, 0, 0), (2, 1, 1), false),
-        ((2, 0, 0), (2, 1, 1), false),
-        ((3, 0, 0), (2, 1, 1), false),
-        ((1, 1, 1), (2, 1, 1), false),
-        ((2, 1, 1), (2, 1, 1), true),
-        ((3, 1, 1), (2, 1, 1), false),
-        ((1, 1, 2), (2, 1, 1), false),
-        ((2, 1, 2), (2, 1, 1), false),
-        ((3, 1, 2), (2, 1, 1), false),
-        ((1, 2, 0), (2, 1, 1), false),
-        ((2, 2, 0), (2, 1, 1), false),
-        ((3, 2, 0), (2, 1, 1), false)
-    ];
+impl TryFrom<String> for VersionRange {
+    type Error = BadVersionRangeString;
 
-    for (lhs, rhs, expected) in &tests {
-        let lhs = Version::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElemSub::new(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = Version::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElem::sub(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
+    #[inline]
+    fn try_from(val: String) -> Result<VersionRange, BadVersionRangeString> {
+        VersionRange::try_from(val.as_str())
     }
 }
 
-#[test]
-fn test_version_range_elem_sub_eq_version() {
-    let tests = [
-        ((2, 1, 1), (1, 0, 0), false),
-        ((2, 1, 1), (2, 0, 0), false),
-        ((2, 1, 1), (3, 0, 0), false),
-        ((2, 1, 1), (1, 1, 1), false),
-        ((2, 1, 1), (2, 1, 1), true),
-        ((2, 1, 1), (3, 1, 1), false),
-        ((2, 1, 1), (1, 1, 2), false),
-        ((2, 1, 1), (2, 1, 2), false),
-        ((2, 1, 1), (3, 1, 2), false),
-        ((2, 1, 1), (1, 2, 0), false),
-        ((2, 1, 1), (2, 2, 0), false),
-        ((2, 1, 1), (3, 2, 0), false)
-    ];
+impl TryFrom<&'_ str> for VersionRangeElem {
+    type Error = BadVersionRangeElemString;
 
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemSub::new(lhs.0, lhs.1, lhs.2);
-        let rhs = Version::new(rhs.0, rhs.1, rhs.2);
+    #[inline]
+    fn try_from(
+        val: &str
+    ) -> Result<VersionRangeElem, BadVersionRangeElemString> {
+        let components: Vec<&str> = val.split('.').collect();
 
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
+        match components[..] {
+            [major] | [major, "*"] | [major, "*", "*"] => {
+                let major: u16 = major
+                    .parse()
+                    .map_err(|_| BadVersionRangeElemString(val.to_string()))?;
 
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElem::sub(lhs.0, lhs.1, lhs.2);
-        let rhs = Version::new(rhs.0, rhs.1, rhs.2);
+                Ok(VersionRangeElem::Major(VersionRangeElemMajor {
+                    major: major
+                }))
+            }
+            [major, minor] | [major, minor, "*"] => {
+                let major: u16 = major
+                    .parse()
+                    .map_err(|_| BadVersionRangeElemString(val.to_string()))?;
+                let minor: u16 = minor
+                    .parse()
+                    .map_err(|_| BadVersionRangeElemString(val.to_string()))?;
 
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-}
+                Ok(VersionRangeElem::Minor(VersionRangeElemMinor {
+                    major: major,
+                    minor: minor
+                }))
+            }
+            [major, minor, sub] => {
+                let major: u16 = major
+                    .parse()
+                    .map_err(|_| BadVersionRangeElemString(val.to_string()))?;
+                let minor: u16 = minor
+                    .parse()
+                    .map_err(|_| BadVersionRangeElemString(val.to_string()))?;
+                let sub: u16 = sub
+                    .parse()
+                    .map_err(|_| BadVersionRangeElemString(val.to_string()))?;
 
-#[test]
-fn test_version_range_elem_major_eq() {
-    let tests = [(0, 1, false), (1, 0, false), (1, 1, true)];
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMajor::new(*lhs);
-        let rhs = VersionRangeElemMajor::new(*rhs);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-}
-
-#[test]
-fn test_version_range_elem_major_eq_version_range_elem_minor() {
-    let tests = [
-        (2, (1, 0), false),
-        (2, (2, 0), true),
-        (2, (3, 0), false),
-        (2, (1, 1), false),
-        (2, (2, 1), true),
-        (2, (3, 1), false)
-    ];
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMajor::new(*lhs);
-        let rhs = VersionRangeElemMinor::new(rhs.0, rhs.1);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElem::major(*lhs);
-        let rhs = VersionRangeElemMinor::new(rhs.0, rhs.1);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMajor::new(*lhs);
-        let rhs = VersionRangeElem::minor(rhs.0, rhs.1);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
+                Ok(VersionRangeElem::Sub(VersionRangeElemSub {
+                    major: major,
+                    minor: minor,
+                    sub: sub
+                }))
+            }
+            _ => Err(BadVersionRangeElemString(val.to_string()))
+        }
     }
 }
 
-#[test]
-fn test_version_range_elem_minor_eq_version_range_elem_major() {
-    let tests = [
-        ((1, 0), 2, false),
-        ((2, 0), 2, true),
-        ((3, 0), 2, false),
-        ((1, 1), 2, false),
-        ((2, 1), 2, true),
-        ((3, 1), 2, false)
-    ];
+impl TryFrom<String> for VersionRangeElem {
+    type Error = BadVersionRangeElemString;
 
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMinor::new(lhs.0, lhs.1);
-        let rhs = VersionRangeElemMajor::new(*rhs);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMinor::new(lhs.0, lhs.1);
-        let rhs = VersionRangeElem::major(*rhs);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElem::minor(lhs.0, lhs.1);
-        let rhs = VersionRangeElemMajor::new(*rhs);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-}
-
-#[test]
-fn test_version_eq_range_elem_minor() {
-    let tests = [
-        ((1, 0), (1, 0), true),
-        ((1, 1), (1, 0), false),
-        ((1, 0), (1, 1), false)
-    ];
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMinor::new(lhs.0, lhs.1);
-        let rhs = VersionRangeElemMinor::new(rhs.0, rhs.1);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-}
-
-#[test]
-fn test_version_range_elem_minor_eq_version_range_elem_sub() {
-    let tests = [
-        ((2, 1), (1, 0, 0), false),
-        ((2, 1), (2, 0, 0), false),
-        ((2, 1), (3, 0, 0), false),
-        ((2, 1), (1, 1, 0), false),
-        ((2, 1), (2, 1, 0), true),
-        ((2, 1), (3, 1, 0), false),
-        ((2, 1), (1, 1, 1), false),
-        ((2, 1), (2, 1, 1), true),
-        ((2, 1), (3, 1, 1), false),
-        ((2, 1), (1, 2, 0), false),
-        ((2, 1), (2, 2, 0), false),
-        ((2, 1), (3, 2, 0), false)
-    ];
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMinor::new(lhs.0, lhs.1);
-        let rhs = VersionRangeElemSub::new(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElem::minor(lhs.0, lhs.1);
-        let rhs = VersionRangeElemSub::new(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemMinor::new(lhs.0, lhs.1);
-        let rhs = VersionRangeElem::sub(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-}
-
-#[test]
-fn test_version_range_elem_sub_eq_version_range_elem_minor() {
-    let tests = [
-        ((1, 0, 0), (2, 1), false),
-        ((2, 0, 0), (2, 1), false),
-        ((3, 0, 0), (2, 1), false),
-        ((1, 1, 0), (2, 1), false),
-        ((2, 1, 0), (2, 1), true),
-        ((3, 1, 0), (2, 1), false),
-        ((1, 1, 1), (2, 1), false),
-        ((2, 1, 1), (2, 1), true),
-        ((3, 1, 1), (2, 1), false),
-        ((1, 2, 0), (2, 1), false),
-        ((2, 2, 0), (2, 1), false),
-        ((3, 2, 0), (2, 1), false)
-    ];
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemSub::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElemMinor::new(rhs.0, rhs.1);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElem::sub(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElemMinor::new(rhs.0, rhs.1);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemSub::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElem::minor(rhs.0, rhs.1);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
-    }
-}
-
-#[test]
-fn test_version_range_elem_sub_eq() {
-    let tests = [
-        ((1, 0, 0), (1, 0, 0), true),
-        ((1, 1, 0), (1, 0, 0), false),
-        ((1, 0, 0), (1, 1, 0), false),
-        ((1, 1, 0), (1, 1, 0), true),
-        ((1, 1, 1), (1, 1, 0), false),
-        ((1, 1, 0), (1, 1, 1), false)
-    ];
-
-    for (lhs, rhs, expected) in &tests {
-        let lhs = VersionRangeElemSub::new(lhs.0, lhs.1, lhs.2);
-        let rhs = VersionRangeElemSub::new(rhs.0, rhs.1, rhs.2);
-
-        assert_eq!(&lhs.eq(&rhs), expected)
+    #[inline]
+    fn try_from(
+        val: String
+    ) -> Result<VersionRangeElem, BadVersionRangeElemString> {
+        VersionRangeElem::try_from(val.as_str())
     }
 }

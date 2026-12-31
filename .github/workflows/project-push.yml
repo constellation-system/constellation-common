@@ -4,8 +4,9 @@ run-name: Push to ${{ github.ref_name }} by ${{ github.actor }}
 
 env:
   LINT_FLAGS: -W clippy::all -W clippy::pedantic -W clippy::cargo
-  RUST_TOOLCHAIN: 'nightly-2024-11-28'
-  LLVM_VERSION: 19
+  RUST_NIGHTLY_TOOLCHAIN: 'nightly-2026-08-14'
+  RUST_STABLE_TOOLCHAIN: 1.97.1
+  LLVM_VERSION: 22
 
 on:
   push:
@@ -17,15 +18,15 @@ permissions: {}
 jobs:
   format:
     name: Format check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Cache
-        uses: actions/cache@v3
+        uses: actions/cache@v5
         env:
           cache-name: cache-rust-crates
         with:
@@ -38,8 +39,8 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
+          toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
           profile: minimal
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           override: true
           components: rustfmt
 
@@ -56,15 +57,15 @@ jobs:
 
   check:
     name: Compile warnings
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Cache
-        uses: actions/cache@v3
+        uses: actions/cache@v5
         env:
           cache-name: cache-rust-crates
         with:
@@ -77,8 +78,8 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           profile: minimal
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           override: true
 
       - name: Install GSSAPI development packages
@@ -93,16 +94,16 @@ jobs:
 
   lint:
     name: Lint check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       checks: write
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Cache
-        uses: actions/cache@v3
+        uses: actions/cache@v5
         env:
           cache-name: cache-rust-crates
         with:
@@ -115,8 +116,8 @@ jobs:
       - name: Setup toolchain
         uses: actions-rs/toolchain@v1
         with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           profile: minimal
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           override: true
           components: clippy
 
@@ -133,15 +134,15 @@ jobs:
 
   license:
     name: License header check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Cache
-        uses: actions/cache@v3
+        uses: actions/cache@v5
         env:
           cache-name: cache-rust-crates
         with:
@@ -156,15 +157,15 @@ jobs:
 
   dep-branches:
     name: Constellation dependency branch check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Cache
-        uses: actions/cache@v3
+        uses: actions/cache@v5
         env:
           cache-name: cache-rust-crates
         with:

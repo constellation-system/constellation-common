@@ -1,4 +1,4 @@
-// Copyright © 2024-25 The Johns Hopkins Applied Physics Laboratory LLC.
+// Copyright © 2024-26 The Johns Hopkins Applied Physics Laboratory LLC.
 //
 // This program is free software: you can redistribute it and/or
 // modify it under the terms of the GNU Affero General Public License,
@@ -102,7 +102,7 @@ pub enum GSSAPISecurity {
 /// - `time_req`: The duration for which to request credentials.  If this is not
 ///   provided, credentials will be requested for as long as possible.
 ///
-/// - `security`: A [GSSAPISecurity] specification, giving the security level
+/// - `security`: A [`GSSAPISecurity`] specification, giving the security level
 ///   and whether or not it is required.
 ///
 /// ## Examples
@@ -203,7 +203,7 @@ impl ClientGSSAPIConfig {
     ///         None,
     ///         GSSAPISecurity::Optional { seclvl: 128 }
     ///     ),
-    ///     serde_yaml::from_str(yaml).unwrap()
+    ///     yaml_serde::from_str(yaml).unwrap()
     /// );
     /// ```
     #[inline]
@@ -221,29 +221,6 @@ impl ClientGSSAPIConfig {
         }
     }
 
-    /// Decompose this `ClientGSSAPIConfig` into its components.
-    ///
-    /// The components returned, in order are:
-    ///
-    /// - The client principal name ([name](ClientGSSAPIConfig::name))
-    /// - The expected service principal name
-    ///   ([service](ClientGSSAPIConfig::service))
-    /// - The duration for which to request credentials
-    ///   ([time_req](ClientGSSAPIConfig::time_req))
-    /// - The security level specification
-    ///   ([security](ClientGSSAPIConfig::security))
-    #[inline]
-    pub fn take(
-        self
-    ) -> (
-        Option<String>,
-        Option<String>,
-        Option<Duration>,
-        GSSAPISecurity
-    ) {
-        (self.name, self.service, self.time_req, self.security)
-    }
-
     /// Get the client principal name, if one is specified.
     #[inline]
     pub fn name(&self) -> Option<&str> {
@@ -256,6 +233,14 @@ impl ClientGSSAPIConfig {
         self.service.as_deref()
     }
 
+    #[inline]
+    pub fn set_service(
+        &mut self,
+        service: String
+    ) {
+        self.service = Some(service)
+    }
+
     /// The time for which to request credentials.
     #[inline]
     pub fn time_req(&self) -> Option<Duration> {
@@ -266,6 +251,29 @@ impl ClientGSSAPIConfig {
     #[inline]
     pub fn security(&self) -> &GSSAPISecurity {
         &self.security
+    }
+
+    /// Decompose this `ClientGSSAPIConfig` into its components.
+    ///
+    /// The components returned, in order are:
+    ///
+    /// - The client principal name ([`name`](ClientGSSAPIConfig::name))
+    /// - The expected service principal name
+    ///   ([`service`](ClientGSSAPIConfig::service))
+    /// - The duration for which to request credentials
+    ///   ([`time_req`](ClientGSSAPIConfig::time_req))
+    /// - The security level specification
+    ///   ([`security`](ClientGSSAPIConfig::security))
+    #[inline]
+    pub fn take(
+        self
+    ) -> (
+        Option<String>,
+        Option<String>,
+        Option<Duration>,
+        GSSAPISecurity
+    ) {
+        (self.name, self.service, self.time_req, self.security)
     }
 }
 
@@ -285,7 +293,7 @@ impl GSSAPISecurity {
     ///
     /// assert_eq!(
     ///     GSSAPISecurity::optional(128),
-    ///     serde_yaml::from_str(yaml).unwrap()
+    ///     yaml_serde::from_str(yaml).unwrap()
     /// );
     /// ```
     #[inline]
@@ -310,7 +318,7 @@ impl GSSAPISecurity {
     ///
     /// assert_eq!(
     ///     GSSAPISecurity::required(56),
-    ///     serde_yaml::from_str(yaml).unwrap()
+    ///     yaml_serde::from_str(yaml).unwrap()
     /// );
     /// ```
     #[inline]
@@ -360,7 +368,7 @@ impl ServerGSSAPIConfig {
     ///         Some(String::from("test")),
     ///         None,
     ///     ),
-    ///     serde_yaml::from_str(yaml).unwrap()
+    ///     yaml_serde::from_str(yaml).unwrap()
     /// );
     /// ```
     #[inline]
@@ -378,9 +386,9 @@ impl ServerGSSAPIConfig {
     ///
     /// The components returned, in order are:
     ///
-    /// - The service principal name ([name](ServerGSSAPIConfig::name))
+    /// - The service principal name ([`name`](ServerGSSAPIConfig::name))
     /// - The duration for which to request credentials
-    ///   ([time_req](ServerGSSAPIConfig::time_req))
+    ///   ([`time_req`](ServerGSSAPIConfig::time_req))
     #[inline]
     pub fn take(self) -> (Option<String>, Option<Duration>) {
         (self.name, self.time_req)
@@ -417,7 +425,7 @@ impl Default for GSSAPISecurity {
 // security: GSSAPISecurity::default()
 // }
 // };
-// let actual = serde_yaml::from_str(yaml).unwrap();
+// let actual = yaml_serde::from_str(yaml).unwrap();
 //
 // assert_eq!(expected, actual)
 // }
@@ -429,7 +437,7 @@ fn test_deserialize_server_gssapi_name() {
         name: Some(String::from("cred")),
         time_req: None
     };
-    let actual = serde_yaml::from_str(yaml).unwrap();
+    let actual = yaml_serde::from_str(yaml).unwrap();
 
     assert_eq!(expected, actual)
 }

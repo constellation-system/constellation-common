@@ -1,4 +1,4 @@
-// Copyright © 2024-25 The Johns Hopkins Applied Physics Laboratory LLC.
+// Copyright © 2024-26 The Johns Hopkins Applied Physics Laboratory LLC.
 //
 // This program is free software: you can redistribute it and/or
 // modify it under the terms of the GNU Affero General Public License,
@@ -18,30 +18,37 @@
 
 //! Wrapper types for cryptographic hashes and IDs generated from them.
 use std::array::TryFromSliceError;
-use std::convert::TryFrom;
+use std::convert::Infallible;
 use std::convert::TryInto;
 use std::fmt::Display;
 use std::fmt::Error;
 use std::fmt::Formatter;
+use std::iter::empty;
+use std::iter::once;
 
 use blake2::Blake2b512;
 use digest::Digest;
 use ripemd::Ripemd160;
-use serde::Deserialize;
-use serde::Serialize;
-use serde::Serializer;
 use sha2::Sha384;
 use sha3::Sha3_512;
-use skein::consts::U64;
 use skein::Skein512;
+use skein::consts::U64;
 use whirlpool::Whirlpool;
 
-use crate::codec::DatagramCodec;
+use crate::codec::Encoder;
+use crate::config::CompoundHashAlgoConfig;
+use crate::config::Create;
 
 /// Trait for IDs generated from hashing a more complex type.
 pub trait HashID: Sized {
     /// Get the name of the hash function used for this ID.
     fn name(&self) -> &str;
+
+    /// Get the length of the hash.
+    #[inline]
+    fn hash_len(&self) -> usize {
+        self.bytes().len()
+    }
 
     /// Get the bytes of the hashed value.
     fn bytes(&self) -> &[u8];
@@ -49,102 +56,137 @@ pub trait HashID: Sized {
 
 /// Trait for specific cryptographic hash algorithms.
 pub trait HashAlgo {
+    /// Type of [`HashID`]s produced by this `HashAlgo`.
     type HashID: HashID;
 
+    /// Get the length of a hash in bytes.
+    fn hash_len(&self) -> usize;
+
+    /// Convert raw bytes representing a hash back into a
+    /// [`HashID`](HashAlgo::HashID).
+    ///
+    /// This does *not* hash the bytes.
+    ///
+    /// # Parameters
+    ///
+    /// - `bytes`: Raw bytes representing the hash value.
     fn wrap_hashed_bytes(
         &self,
         bytes: &[u8]
     ) -> Result<Self::HashID, TryFromSliceError>;
 
-    fn hash_bytes(
+    /// Compute the hash of a stream of bytes.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `I`: Type of iterators for byte arrays.
+    ///
+    /// # Parameters
+    ///
+    /// - `bytes`: Iterator producing one or more byte slices (`&[u8]`s).
+    fn hash_bytes<'a, I>(
         &self,
-        bytes: &[u8]
-    ) -> Self::HashID;
+        bytes: I
+    ) -> Self::HashID
+    where
+        I: Iterator<Item = &'a [u8]>;
 
+    /// Get the hash of a zero-length bytestream.
     #[inline]
     fn null_hash(&self) -> Self::HashID {
-        self.hash_bytes(&[])
+        self.hash_bytes(empty())
     }
 
-    fn hashid<T, Codec>(
+    /// Compute the hash of an object's encoding.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `T`: The type being encoded.
+    ///
+    /// - `C`: The type of [`Encoder`] to use to encode `T`.
+    ///
+    /// # Parameters
+    ///
+    /// - `codec`: The [`Encoder`] to use to produce the byte representation.
+    ///
+    /// - `val`: The value to encode.
+    fn hashid<T, C>(
         &self,
-        codec: &mut Codec,
+        codec: &mut C,
         val: &T
-    ) -> Result<Self::HashID, Codec::EncodeError>
+    ) -> Result<Self::HashID, C::EncodeError>
     where
-        Codec: DatagramCodec<T> {
+        C: Encoder<T> {
         let encoded = codec.encode_to_vec(val)?;
 
-        Ok(self.hash_bytes(&encoded))
+        Ok(self.hash_bytes(once(&encoded[..])))
     }
 }
 
-/// [HashAlgo] using the Blake2b algorithm.
+/// [`HashAlgo`] using the Blake2b algorithm.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Blake2bAlgo;
 
-/// [HashID] using the Blake2b algorithm.
+/// [`HashID`] using the Blake2b algorithm.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Blake2bID {
     id: [u8; Self::HASH_LEN]
 }
 
-/// [HashAlgo] using the RipeMD-160 algorithm.
+/// [`HashAlgo`] using the RipeMD-160 algorithm.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RipeMD160Algo;
 
-/// [HashID] using the RipeMD-160 algorithm.
+/// [`HashID`] using the RipeMD-160 algorithm.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RipeMD160ID {
     id: [u8; Self::HASH_LEN]
 }
 
-/// [HashAlgo] using the SHA3-512 algorithm.
+/// [`HashAlgo`] using the SHA3 (Keccak) algorithm.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SHA3Algo;
 
-/// [HashID] using the SHA3-512 algorithm.
+/// [`HashID`] using the SHA3-512 algorithm.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SHA3ID {
     id: [u8; Self::HASH_LEN]
 }
 
-/// [HashAlgo] using the SHA384 (SHA2-384) algorithm.
+/// [`HashAlgo`] using the SHA384 (SHA2-384) algorithm.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SHA384Algo;
 
-/// [HashID] using the SHA384 (SHA2-384) algorithm.
+/// [`HashID`] using the SHA384 (SHA2-384) algorithm.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SHA384ID {
     id: [u8; Self::HASH_LEN]
 }
 
-/// [HashAlgo] using the Skein algorithm.
+/// [`HashAlgo`] using the Skein algorithm.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SkeinAlgo;
 
-/// [HashID] using the Skein algorithm.
+/// [`HashID`] using the Skein algorithm.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SkeinID {
     id: [u8; Self::HASH_LEN]
 }
 
-/// [HashAlgo] using the Whirlpool algorithm.
+/// [`HashAlgo`] using the Whirlpool algorithm.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WhirlpoolAlgo;
 
-/// [HashID] using the Whirlpool algorithm.
+/// [`HashID`] using the Whirlpool algorithm.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WhirlpoolID {
     id: [u8; Self::HASH_LEN]
 }
 
-/// [HashAlgo] instance capable of using a dynamically-configured hash
+/// [`HashAlgo`] instance capable of using a dynamically-configured hash
 /// function.
 ///
 /// This also can serve as a configuration object, and can be deserialized.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[serde(try_from = "&'_ str")]
 pub enum CompoundHashAlgo {
     /// The Blake2b hash algorithm.
     Blake2b { blake2b: Blake2bAlgo },
@@ -160,7 +202,7 @@ pub enum CompoundHashAlgo {
     Whirlpool { whirlpool: WhirlpoolAlgo }
 }
 
-/// [HashID] instance representing an ID generated from a
+/// [`HashID`] instance representing an ID generated from a
 /// dynamically-configured hash algorithm.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum CompoundHashID {
@@ -178,8 +220,23 @@ pub enum CompoundHashID {
     Whirlpool { whirlpool: WhirlpoolID }
 }
 
+impl Create for RipeMD160Algo {
+    type Config = ();
+    type CreateError = Infallible;
+
+    #[inline]
+    fn create(_config: Self::Config) -> Result<Self, Self::CreateError> {
+        Ok(RipeMD160Algo)
+    }
+}
+
 impl HashAlgo for RipeMD160Algo {
     type HashID = RipeMD160ID;
+
+    #[inline]
+    fn hash_len(&self) -> usize {
+        20
+    }
 
     #[inline]
     fn wrap_hashed_bytes(
@@ -191,13 +248,17 @@ impl HashAlgo for RipeMD160Algo {
         Ok(RipeMD160ID { id: id })
     }
 
-    fn hash_bytes(
+    fn hash_bytes<'a, I>(
         &self,
-        bytes: &[u8]
-    ) -> Self::HashID {
+        bytes: I
+    ) -> Self::HashID
+    where
+        I: Iterator<Item = &'a [u8]> {
         let mut hasher = Ripemd160::default();
 
-        hasher.update(bytes);
+        for data in bytes {
+            hasher.update(data);
+        }
 
         let hashed = hasher.finalize();
         let mut id = [0; RipeMD160ID::HASH_LEN];
@@ -209,7 +270,7 @@ impl HashAlgo for RipeMD160Algo {
 }
 
 impl RipeMD160ID {
-    const HASH_LEN: usize = 160 / 8;
+    pub const HASH_LEN: usize = 160 / 8;
 }
 
 impl HashID for RipeMD160ID {
@@ -239,8 +300,23 @@ impl Display for RipeMD160ID {
     }
 }
 
+impl Create for Blake2bAlgo {
+    type Config = ();
+    type CreateError = Infallible;
+
+    #[inline]
+    fn create(_config: Self::Config) -> Result<Self, Self::CreateError> {
+        Ok(Blake2bAlgo)
+    }
+}
+
 impl HashAlgo for Blake2bAlgo {
     type HashID = Blake2bID;
+
+    #[inline]
+    fn hash_len(&self) -> usize {
+        64
+    }
 
     #[inline]
     fn wrap_hashed_bytes(
@@ -252,13 +328,17 @@ impl HashAlgo for Blake2bAlgo {
         Ok(Blake2bID { id: id })
     }
 
-    fn hash_bytes(
+    fn hash_bytes<'a, I>(
         &self,
-        bytes: &[u8]
-    ) -> Self::HashID {
+        bytes: I
+    ) -> Self::HashID
+    where
+        I: Iterator<Item = &'a [u8]> {
         let mut hasher = Blake2b512::default();
 
-        hasher.update(bytes);
+        for data in bytes {
+            hasher.update(data);
+        }
 
         let hashed = hasher.finalize();
         let mut id = [0; Blake2bID::HASH_LEN];
@@ -270,7 +350,7 @@ impl HashAlgo for Blake2bAlgo {
 }
 
 impl Blake2bID {
-    const HASH_LEN: usize = 512 / 8;
+    pub const HASH_LEN: usize = 512 / 8;
 }
 
 impl HashID for Blake2bID {
@@ -300,8 +380,23 @@ impl Display for Blake2bID {
     }
 }
 
+impl Create for SHA3Algo {
+    type Config = ();
+    type CreateError = Infallible;
+
+    #[inline]
+    fn create(_config: Self::Config) -> Result<Self, Self::CreateError> {
+        Ok(SHA3Algo)
+    }
+}
+
 impl HashAlgo for SHA3Algo {
     type HashID = SHA3ID;
+
+    #[inline]
+    fn hash_len(&self) -> usize {
+        64
+    }
 
     #[inline]
     fn wrap_hashed_bytes(
@@ -313,13 +408,17 @@ impl HashAlgo for SHA3Algo {
         Ok(SHA3ID { id: id })
     }
 
-    fn hash_bytes(
+    fn hash_bytes<'a, I>(
         &self,
-        bytes: &[u8]
-    ) -> Self::HashID {
+        bytes: I
+    ) -> Self::HashID
+    where
+        I: Iterator<Item = &'a [u8]> {
         let mut hasher = Sha3_512::default();
 
-        hasher.update(bytes);
+        for data in bytes {
+            hasher.update(data);
+        }
 
         let hashed = hasher.finalize();
         let mut id = [0; SHA3ID::HASH_LEN];
@@ -331,7 +430,7 @@ impl HashAlgo for SHA3Algo {
 }
 
 impl SHA3ID {
-    const HASH_LEN: usize = 512 / 8;
+    pub const HASH_LEN: usize = 512 / 8;
 }
 
 impl HashID for SHA3ID {
@@ -365,6 +464,11 @@ impl HashAlgo for SHA384Algo {
     type HashID = SHA384ID;
 
     #[inline]
+    fn hash_len(&self) -> usize {
+        48
+    }
+
+    #[inline]
     fn wrap_hashed_bytes(
         &self,
         bytes: &[u8]
@@ -374,13 +478,17 @@ impl HashAlgo for SHA384Algo {
         Ok(SHA384ID { id: id })
     }
 
-    fn hash_bytes(
+    fn hash_bytes<'a, I>(
         &self,
-        bytes: &[u8]
-    ) -> Self::HashID {
+        bytes: I
+    ) -> Self::HashID
+    where
+        I: Iterator<Item = &'a [u8]> {
         let mut hasher = Sha384::default();
 
-        hasher.update(bytes);
+        for data in bytes {
+            hasher.update(data);
+        }
 
         let hashed = hasher.finalize();
         let mut id = [0; SHA384ID::HASH_LEN];
@@ -392,7 +500,7 @@ impl HashAlgo for SHA384Algo {
 }
 
 impl SHA384ID {
-    const HASH_LEN: usize = 384 / 8;
+    pub const HASH_LEN: usize = 384 / 8;
 }
 
 impl HashID for SHA384ID {
@@ -422,8 +530,23 @@ impl Display for SHA384ID {
     }
 }
 
+impl Create for SkeinAlgo {
+    type Config = ();
+    type CreateError = Infallible;
+
+    #[inline]
+    fn create(_config: Self::Config) -> Result<Self, Self::CreateError> {
+        Ok(SkeinAlgo)
+    }
+}
+
 impl HashAlgo for SkeinAlgo {
     type HashID = SkeinID;
+
+    #[inline]
+    fn hash_len(&self) -> usize {
+        64
+    }
 
     #[inline]
     fn wrap_hashed_bytes(
@@ -435,13 +558,17 @@ impl HashAlgo for SkeinAlgo {
         Ok(SkeinID { id: id })
     }
 
-    fn hash_bytes(
+    fn hash_bytes<'a, I>(
         &self,
-        bytes: &[u8]
-    ) -> Self::HashID {
+        bytes: I
+    ) -> Self::HashID
+    where
+        I: Iterator<Item = &'a [u8]> {
         let mut hasher = Skein512::<U64>::new();
 
-        hasher.update(bytes);
+        for data in bytes {
+            hasher.update(data);
+        }
 
         let hashed = hasher.finalize();
         let mut id = [0; SkeinID::HASH_LEN];
@@ -453,7 +580,7 @@ impl HashAlgo for SkeinAlgo {
 }
 
 impl SkeinID {
-    const HASH_LEN: usize = 512 / 8;
+    pub const HASH_LEN: usize = 512 / 8;
 }
 
 impl HashID for SkeinID {
@@ -483,8 +610,23 @@ impl Display for SkeinID {
     }
 }
 
+impl Create for WhirlpoolAlgo {
+    type Config = ();
+    type CreateError = Infallible;
+
+    #[inline]
+    fn create(_config: Self::Config) -> Result<Self, Self::CreateError> {
+        Ok(WhirlpoolAlgo)
+    }
+}
+
 impl HashAlgo for WhirlpoolAlgo {
     type HashID = WhirlpoolID;
+
+    #[inline]
+    fn hash_len(&self) -> usize {
+        64
+    }
 
     #[inline]
     fn wrap_hashed_bytes(
@@ -496,13 +638,17 @@ impl HashAlgo for WhirlpoolAlgo {
         Ok(WhirlpoolID { id: id })
     }
 
-    fn hash_bytes(
+    fn hash_bytes<'a, I>(
         &self,
-        bytes: &[u8]
-    ) -> Self::HashID {
+        bytes: I
+    ) -> Self::HashID
+    where
+        I: Iterator<Item = &'a [u8]> {
         let mut hasher = Whirlpool::default();
 
-        hasher.update(bytes);
+        for data in bytes {
+            hasher.update(data);
+        }
 
         let hashed = hasher.finalize();
         let mut id = [0; WhirlpoolID::HASH_LEN];
@@ -514,7 +660,7 @@ impl HashAlgo for WhirlpoolAlgo {
 }
 
 impl WhirlpoolID {
-    const HASH_LEN: usize = 512 / 8;
+    pub const HASH_LEN: usize = 512 / 8;
 }
 
 impl HashID for WhirlpoolID {
@@ -544,59 +690,33 @@ impl Display for WhirlpoolID {
     }
 }
 
-impl Default for CompoundHashAlgo {
-    #[inline]
-    fn default() -> Self {
-        CompoundHashAlgo::SHA3 { sha3: SHA3Algo }
-    }
-}
+impl Create for CompoundHashAlgo {
+    type Config = CompoundHashAlgoConfig;
+    type CreateError = Infallible;
 
-impl<'a> TryFrom<&'a str> for CompoundHashAlgo {
-    type Error = &'a str;
-
-    fn try_from(name: &'a str) -> Result<CompoundHashAlgo, &'a str> {
-        match name {
-            "Blake2b" => Ok(CompoundHashAlgo::Blake2b {
+    fn create(config: CompoundHashAlgoConfig) -> Result<Self, Infallible> {
+        match config {
+            CompoundHashAlgoConfig::Blake2b => Ok(CompoundHashAlgo::Blake2b {
                 blake2b: Blake2bAlgo
             }),
-            "RipeMD-160" => Ok(CompoundHashAlgo::RipeMD160 {
-                ripemd160: RipeMD160Algo
-            }),
-            "SHA3-512" => Ok(CompoundHashAlgo::SHA3 { sha3: SHA3Algo }),
-            "SHA384" => Ok(CompoundHashAlgo::SHA384 { sha384: SHA384Algo }),
-            "Skein" => Ok(CompoundHashAlgo::Skein { skein: SkeinAlgo }),
-            "Whirlpool" => Ok(CompoundHashAlgo::Whirlpool {
-                whirlpool: WhirlpoolAlgo
-            }),
-            err => Err(err)
-        }
-    }
-}
-
-impl Serialize for CompoundHashAlgo {
-    #[inline]
-    fn serialize<S>(
-        &self,
-        serializer: S
-    ) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer {
-        match self {
-            CompoundHashAlgo::Blake2b { .. } => {
-                serializer.serialize_str("Blake2b")
+            CompoundHashAlgoConfig::RipeMD160 => {
+                Ok(CompoundHashAlgo::RipeMD160 {
+                    ripemd160: RipeMD160Algo
+                })
             }
-            CompoundHashAlgo::RipeMD160 { .. } => {
-                serializer.serialize_str("RipeMD-160")
+            CompoundHashAlgoConfig::SHA3 => {
+                Ok(CompoundHashAlgo::SHA3 { sha3: SHA3Algo })
             }
-            CompoundHashAlgo::SHA3 { .. } => {
-                serializer.serialize_str("SHA3-512")
+            CompoundHashAlgoConfig::SHA384 => {
+                Ok(CompoundHashAlgo::SHA384 { sha384: SHA384Algo })
             }
-            CompoundHashAlgo::SHA384 { .. } => {
-                serializer.serialize_str("SHA384")
+            CompoundHashAlgoConfig::Skein => {
+                Ok(CompoundHashAlgo::Skein { skein: SkeinAlgo })
             }
-            CompoundHashAlgo::Skein { .. } => serializer.serialize_str("Skein"),
-            CompoundHashAlgo::Whirlpool { .. } => {
-                serializer.serialize_str("Whirlpool")
+            CompoundHashAlgoConfig::Whirlpool => {
+                Ok(CompoundHashAlgo::Whirlpool {
+                    whirlpool: WhirlpoolAlgo
+                })
             }
         }
     }
@@ -604,6 +724,18 @@ impl Serialize for CompoundHashAlgo {
 
 impl HashAlgo for CompoundHashAlgo {
     type HashID = CompoundHashID;
+
+    #[inline]
+    fn hash_len(&self) -> usize {
+        match self {
+            CompoundHashAlgo::Blake2b { blake2b } => blake2b.hash_len(),
+            CompoundHashAlgo::RipeMD160 { ripemd160 } => ripemd160.hash_len(),
+            CompoundHashAlgo::SHA3 { sha3 } => sha3.hash_len(),
+            CompoundHashAlgo::SHA384 { sha384 } => sha384.hash_len(),
+            CompoundHashAlgo::Skein { skein } => skein.hash_len(),
+            CompoundHashAlgo::Whirlpool { whirlpool } => whirlpool.hash_len()
+        }
+    }
 
     #[inline]
     fn wrap_hashed_bytes(
@@ -632,10 +764,12 @@ impl HashAlgo for CompoundHashAlgo {
         }
     }
 
-    fn hash_bytes(
+    fn hash_bytes<'a, I>(
         &self,
-        bytes: &[u8]
-    ) -> Self::HashID {
+        bytes: I
+    ) -> Self::HashID
+    where
+        I: Iterator<Item = &'a [u8]> {
         match self {
             CompoundHashAlgo::Blake2b { blake2b } => CompoundHashID::Blake2b {
                 blake2b: blake2b.hash_bytes(bytes)

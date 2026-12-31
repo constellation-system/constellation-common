@@ -1,4 +1,4 @@
-// Copyright © 2024-25 The Johns Hopkins Applied Physics Laboratory LLC.
+// Copyright © 2024-26 The Johns Hopkins Applied Physics Laboratory LLC.
 //
 // This program is free software: you can redistribute it and/or
 // modify it under the terms of the GNU Affero General Public License,
@@ -18,13 +18,15 @@
 
 //! Generalized scheduling implementation.
 //!
-//! This module provides [Scheduler], which generalizes and abstracts
+//! This module provides [`Scheduler`], which generalizes and abstracts
 //! much of the implementation of an OS-type scheduler that maintains
 //! a history of successes and failures for multiple different items,
 //! and selects from among them at various points.
+
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::fmt::Display;
 use std::fmt::Error;
 use std::fmt::Formatter;
@@ -36,18 +38,29 @@ use log::error;
 use log::trace;
 use log::warn;
 
+use crate::config::Create;
 use crate::error::ErrorScope;
 use crate::error::ScopedError;
 use crate::retry::Retry;
-use crate::retry::RetryResult;
+use crate::retry::RetryIndefResult;
 
 /// Trait for histories that are used to determine scores for scheduling.
-pub trait History {
-    /// Type of configuration information.
-    type Config;
+///
+/// This is an abstraction over the information used to make
+/// scheduling decisions.  Its function is to provide a score that
+/// indicates the scheduler's preference.
+pub trait History: Create<CreateError = Infallible> {
+    /// Check whether this item is active.
+    fn is_active(&self) -> bool {
+        true
+    }
 
-    /// Create a fresh history.
-    fn new(config: &Self::Config) -> Self;
+    /// Set whether or not this item is active.
+    fn set_active(
+        &mut self,
+        _active: bool
+    ) {
+    }
 
     /// Record a success.
     fn success(
@@ -70,20 +83,13 @@ pub trait History {
     /// Get the number of retries.
     fn nretries(&self) -> usize;
 
-    /// Compute and cache the score, if applicable.
-    fn cache_score(
-        &mut self,
-        config: &Self::Config
-    );
-
-    // ISSUE #8: Technical debt item.  The need for this should be
-    // eliminated eventually.
-    fn clear_score_cache(&mut self);
-
     /// Get the score for this history.
+    ///
+    /// Higher scores will be preferred by the scheduler.
     fn score(
         &self,
-        config: &Self::Config
+        config: &Self::Config,
+        now: Instant
     ) -> f32;
 }
 
@@ -94,19 +100,34 @@ pub trait Policy {
     type Item: Clone + Display + Eq + Hash;
 
     /// Compare two item's
+    ///
+    /// This is similar to [`Ord::cmp`], but permits the policy to
+    /// affect the ordering.
     fn cmp_items(
         &self,
         a: &Self::Item,
         b: &Self::Item
     ) -> Ordering;
 
-    /// Filter the item's in `items` according to the policy.
-    fn filter<I, Origin>(
+    /// Filter the items according to the policy.
+    ///
+    /// This permits a `Policy` to exclude some possible items.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `I`: Type of item iterator.
+    ///
+    /// - `Extra`: Type of extra data that is carried with items.
+    ///
+    /// # Parameters
+    ///
+    /// - items: [`Iterator`] of items to be filtered.
+    fn filter<I, Extra>(
         &self,
         items: I
-    ) -> Vec<(Self::Item, Origin)>
+    ) -> Vec<(Self::Item, Extra)>
     where
-        I: Iterator<Item = (Self::Item, Origin)> {
+        I: Iterator<Item = (Self::Item, Extra)> {
         items.filter(|(x, _)| self.check(x)).collect()
     }
 
@@ -118,13 +139,15 @@ pub trait Policy {
 }
 
 /// Epoch-specfic dense integer index for a given item.
+///
+/// This permits items in an epoch to be stored efficiently.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct DenseItemID<Epoch> {
     epoch: Epoch,
     id: usize
 }
 
-/// A simple [Policy] that does not filter inputs.
+/// A simple [`Policy`] that does not filter inputs.
 pub struct PassthruPolicy<Item>(PhantomData<Item>);
 
 /// Record of a single item.
@@ -140,11 +163,11 @@ struct Record<H: History> {
 
 /// Scheduler for multiple possible addresses.
 #[derive(Clone, Debug)]
-struct MultiSched<Item, Origin, H: History> {
+struct MultiSched<Item, Extra, H: History> {
     /// Mapping of items to dense indexes.
     ids: HashMap<Item, usize>,
     /// Mapping from dense indexes to records.
-    items: Vec<(Item, Origin, Record<H>)>,
+    items: Vec<(Item, Extra, Record<H>)>,
     // ISSUE #9: at present, this is implemented as a lazily-sorted array.
     // We can do better with a binary heap, but the default Rust one
     // doesn't provide an easy way to update scores.
@@ -152,10 +175,10 @@ struct MultiSched<Item, Origin, H: History> {
     ordering: Vec<usize>
 }
 
-enum SchedState<Item, Origin, H: History> {
+enum SchedState<Item, Extra, H: History> {
     /// Multiple possible addresses.
     Multi {
-        sched: MultiSched<Item, Origin, H>,
+        sched: MultiSched<Item, Extra, H>,
         /// Time of the last refresh.
         latest: Instant
     },
@@ -163,7 +186,7 @@ enum SchedState<Item, Origin, H: History> {
         /// History configuration.
         record: Record<H>,
         single: Item,
-        origin: Origin,
+        origin: Extra,
         /// Time of the last refresh.
         latest: Instant
     },
@@ -173,15 +196,15 @@ enum SchedState<Item, Origin, H: History> {
 
 /// Information about an epoch change.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct EpochChange<Epoch, Item, Origin> {
+pub struct EpochChange<Epoch, Item, Extra> {
     /// The epoch ID.
     id: Epoch,
     /// Mapping of all `Item`s to a dense range of integers.
-    dense_ids: Vec<(Item, Origin)>,
+    dense_ids: Vec<(Item, Extra)>,
     /// New addresses added in this epoch.
-    added: Option<Vec<(Item, Origin)>>,
+    added: Option<Vec<(Item, Extra)>>,
     /// Existing addrcesses removed in this epoch.
-    removed: Option<Vec<(Item, Origin)>>
+    removed: Option<Vec<(Item, Extra)>>
 }
 
 /// Scheduler for selecting among several different items and
@@ -195,7 +218,17 @@ pub struct EpochChange<Epoch, Item, Origin> {
 ///
 /// `Scheduler` is generally used to choose from among several different
 /// options for communicating with a given counterparty.
-pub struct Scheduler<Epochs: Iterator, H: History, P: Policy, Origin> {
+///
+/// # Type Parameters
+///
+/// - `Epochs`: [`Iterator`] used to obtain epoch IDs.
+///
+/// - `History`: [`History`] instance used to score items.
+///
+/// - `P`: [`Policy`] instance used to filter items.
+///
+/// - `Extra`: Ancillary data that is carried with items.
+pub struct Scheduler<Epochs: Iterator, H: History, P: Policy, Extra> {
     /// History configuration.
     config: H::Config,
     /// Policy for item's.
@@ -203,7 +236,7 @@ pub struct Scheduler<Epochs: Iterator, H: History, P: Policy, Origin> {
     /// Retry configuration.
     retry: Retry,
     /// Current state.
-    state: SchedState<P::Item, Origin, H>,
+    state: SchedState<P::Item, Extra, H>,
     /// Current epoch.
     epoch: Epochs::Item,
     /// Iterator to generate new epochs.
@@ -231,11 +264,8 @@ pub enum RefreshError {
 /// Errors that can occur when selecting an item from the scheduler.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum SelectError {
-    /// No addresses are available.
-    ///
-    /// This is a fatal error, and should not occur in normal
-    /// operations.
-    Empty
+    /// Scheduler was uninitialized.
+    Uninit
 }
 
 impl ScopedError for RefreshError {
@@ -252,7 +282,7 @@ impl ScopedError for SelectError {
     #[inline]
     fn scope(&self) -> ErrorScope {
         match self {
-            SelectError::Empty => ErrorScope::Unrecoverable
+            SelectError::Uninit => ErrorScope::Unrecoverable
         }
     }
 }
@@ -267,7 +297,7 @@ impl<Item> ScopedError for ReportError<Item> {
     }
 }
 
-impl<Epoch, Item, Origin> EpochChange<Epoch, Item, Origin> {
+impl<Epoch, Item, Extra> EpochChange<Epoch, Item, Extra> {
     /// Get the new epoch ID.
     #[inline]
     pub fn id(&self) -> &Epoch {
@@ -276,19 +306,19 @@ impl<Epoch, Item, Origin> EpochChange<Epoch, Item, Origin> {
 
     /// Get a mapping of dense IDs to item/origin pairs.
     #[inline]
-    pub fn dense_ids(&self) -> &[(Item, Origin)] {
+    pub fn dense_ids(&self) -> &[(Item, Extra)] {
         &self.dense_ids
     }
 
     /// Get the item/origin pairs that were added in this epoch.
     #[inline]
-    pub fn added(&self) -> Option<&Vec<(Item, Origin)>> {
+    pub fn added(&self) -> Option<&Vec<(Item, Extra)>> {
         self.added.as_ref()
     }
 
     /// Get the item/origin pairs that were removed in this epoch.
     #[inline]
-    pub fn removed(&self) -> Option<&Vec<(Item, Origin)>> {
+    pub fn removed(&self) -> Option<&Vec<(Item, Extra)>> {
         self.removed.as_ref()
     }
 
@@ -299,9 +329,9 @@ impl<Epoch, Item, Origin> EpochChange<Epoch, Item, Origin> {
         self
     ) -> (
         Epoch,
-        Vec<(Item, Origin)>,
-        Option<Vec<(Item, Origin)>>,
-        Option<Vec<(Item, Origin)>>
+        Vec<(Item, Extra)>,
+        Option<Vec<(Item, Extra)>>,
+        Option<Vec<(Item, Extra)>>
     ) {
         (self.id, self.dense_ids, self.added, self.removed)
     }
@@ -339,13 +369,31 @@ where
 {
     #[inline]
     fn new(
-        config: &H::Config,
+        config: H::Config,
         time: Instant
     ) -> Self {
+        let Ok(history) = H::create(config);
+
         Record {
-            history: H::new(config),
+            history: history,
             last_use: time,
             delay_until: None
+        }
+    }
+
+    #[inline]
+    fn is_active(&self) -> bool {
+        self.history.is_active()
+    }
+
+    fn cmp_actives(
+        &self,
+        other: &Self
+    ) -> Ordering {
+        match (self.history.is_active(), other.history.is_active()) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            _ => Ordering::Equal
         }
     }
 
@@ -372,35 +420,14 @@ where
             }
         }
     }
-
-    fn cmp_scores(
-        &self,
-        config: &H::Config,
-        other: &Self
-    ) -> Ordering {
-        let self_score = self.history.score(config);
-        let other_score = other.history.score(config);
-
-        match self_score.partial_cmp(&other_score) {
-            // Note incomparable items.
-            None => {
-                error!(target: "addr-multiplex",
-                       concat!("failed to compare scores ",
-                               "{} and {}"),
-                       self_score, other_score);
-
-                Ordering::Equal
-            }
-            Some(out) => out
-        }
-    }
 }
 
-impl<Item, Origin, H> MultiSched<Item, Origin, H>
+impl<Item, Extra, H> MultiSched<Item, Extra, H>
 where
     H: Clone + History,
+    H::Config: Clone,
     Item: Clone + Display + Eq + Hash,
-    Origin: Clone + Eq + Hash
+    Extra: Clone + Eq + Hash
 {
     /// Create a new `MultiSched` from its components.
     #[inline]
@@ -410,9 +437,11 @@ where
         items: I
     ) -> Self
     where
-        I: Iterator<Item = (Item, Origin)> {
-        let items: Vec<(Item, Origin, Record<H>)> = items
-            .map(|(item, origin)| (item, origin, Record::new(config, now)))
+        I: Iterator<Item = (Item, Extra)> {
+        let items: Vec<(Item, Extra, Record<H>)> = items
+            .map(|(item, origin)| {
+                (item, origin, Record::new(config.clone(), now))
+            })
             .collect();
         let mut ids = HashMap::with_capacity(items.len());
         let mut ordering = Vec::with_capacity(items.len());
@@ -423,7 +452,7 @@ where
                 ids.insert(items[i].0.clone(), i);
                 ordering.push(i);
             } else {
-                warn!(target: "scheduler",
+                warn!(target: "multi-sched",
                       "duplicate item {} in scheduler inputs",
                       items[i].0.clone())
             }
@@ -441,11 +470,11 @@ where
         &mut self,
         config: &H::Config,
         item: &Item,
-        origin: &Origin
+        origin: &Extra
     ) -> Result<(), ReportError<Item>> {
         match self.ids.get_mut(item) {
             Some(idx) if origin == &self.items[*idx].1 => {
-                trace!(target: "scheduler",
+                trace!(target: "multi-sched",
                        "recording success for {}",
                        item);
                 let (_, _, record) = &mut self.items[*idx];
@@ -464,13 +493,43 @@ where
         &mut self,
         config: &H::Config,
         idx: usize
-    ) -> Result<(), ReportError<Item>> {
+    ) {
         let (_, _, record) = &mut self.items[idx];
 
         record.history.success(config);
         record.delay_until = None;
+    }
 
-        Ok(())
+    fn set_active(
+        &mut self,
+        item: &Item,
+        origin: &Extra,
+        active: bool
+    ) -> Result<(), ReportError<Item>> {
+        match self.ids.get_mut(item) {
+            Some(idx) if origin == &self.items[*idx].1 => {
+                trace!(target: "multi-sched",
+                       "setting {} to active = {}",
+                       item, active);
+                let (_, _, record) = &mut self.items[*idx];
+
+                record.history.set_active(active);
+
+                Ok(())
+            }
+            _ => Err(ReportError::BadItem { item: item.clone() })
+        }
+    }
+
+    #[inline]
+    fn set_active_id(
+        &mut self,
+        idx: usize,
+        active: bool
+    ) {
+        let (_, _, record) = &mut self.items[idx];
+
+        record.history.set_active(active);
     }
 
     /// Record a failure for `addr`.
@@ -479,11 +538,11 @@ where
         config: &H::Config,
         retry: &Retry,
         item: &Item,
-        origin: &Origin
+        origin: &Extra
     ) -> Result<(), ReportError<Item>> {
         match self.ids.get_mut(item) {
             Some(idx) if origin == &self.items[*idx].1 => {
-                trace!(target: "scheduler",
+                trace!(target: "multi-sched",
                        "recording failure for {}",
                        item);
                 let (_, _, record) = &mut self.items[*idx];
@@ -514,52 +573,88 @@ where
         Ok(())
     }
 
+    fn cmp_scores(
+        a: f32,
+        b: f32
+    ) -> Ordering {
+        match a.partial_cmp(&b) {
+            // Note incomparable items.
+            None => {
+                error!(target: "multi-sched",
+                       "failed to compare scores {} and {}",
+                       a, b);
+
+                Ordering::Equal
+            }
+            Some(out) => out
+        }
+    }
+
     fn fixup_ordering<P>(
-        &mut self,
+        items: &mut [(Item, Extra, Record<H>)],
+        ordering: &mut [usize],
         config: &H::Config,
         policy: &P
     ) where
         P: Policy<Item = Item> {
-        for (_, _, record) in &mut self.items {
-            record.history.cache_score(config)
-        }
-
-        // ISSUE #8: this needs to be eliminated.
-        let mut ordering = self.ordering.clone();
+        let mut scores = vec![None; items.len()];
+        let now = Instant::now();
 
         ordering.sort_unstable_by(|idx_a, idx_b| {
-            let (item_a, _, a) = &self.items[*idx_a];
-            let (item_b, _, b) = &self.items[*idx_b];
+            let (item_a, _, a) = &items[*idx_a];
+            let (item_b, _, b) = &items[*idx_b];
+            let a_score = match scores[*idx_a] {
+                Some(score) => score,
+                None => {
+                    let score = a.history.score(config, now);
 
-            match a.cmp_scores(config, b) {
-                // If scores are equal, look at the address preference.
-                Ordering::Equal => match policy.cmp_items(item_a, item_b) {
-                    Ordering::Equal => a.cmp_delays(b),
-                    out => out
+                    scores[*idx_a] = Some(score);
+
+                    score
+                }
+            };
+            let b_score = match scores[*idx_b] {
+                Some(score) => score,
+                None => {
+                    let score = b.history.score(config, now);
+
+                    scores[*idx_b] = Some(score);
+
+                    score
+                }
+            };
+
+            match a.cmp_actives(b) {
+                Ordering::Equal => match Self::cmp_scores(a_score, b_score) {
+                    // If scores are equal, look at the address preference.
+                    Ordering::Equal => match policy.cmp_items(item_a, item_b) {
+                        Ordering::Equal => a.cmp_delays(b),
+                        out => out
+                    },
+                    Ordering::Less => Ordering::Greater,
+                    Ordering::Greater => Ordering::Less
                 },
-                Ordering::Less => Ordering::Greater,
-                Ordering::Greater => Ordering::Less
+                out => out
             }
         });
-
-        for (_, _, record) in &mut self.items {
-            record.history.clear_score_cache()
-        }
-
-        self.ordering = ordering;
     }
 
     fn item<P>(
         &mut self,
         config: &H::Config,
         policy: &P
-    ) -> Result<RetryResult<(Item, Origin, usize)>, SelectError>
+    ) -> RetryIndefResult<(Item, Extra, usize)>
     where
         P: Policy<Item = Item> {
         // The ordering array should always be nonzero, but check anyway.
         if !self.ordering.is_empty() {
             // Sort the active array
-            self.fixup_ordering(config, policy);
+            Self::fixup_ordering(
+                &mut self.items,
+                &mut self.ordering,
+                config,
+                policy
+            );
 
             let idx = self.ordering[0];
             let (item, origin, record) = &mut self.items[idx];
@@ -573,20 +668,24 @@ where
                         Some(until)
                     };
 
-                    (Ok(RetryResult::Retry(until)), new_until)
+                    (RetryIndefResult::Retry(until), new_until)
                 }
                 // No delay record; the address is good to go.
                 None => {
-                    record.last_use = Instant::now();
+                    if record.is_active() {
+                        record.last_use = Instant::now();
 
-                    (
-                        Ok(RetryResult::Success((
-                            item.clone(),
-                            origin.clone(),
-                            idx
-                        ))),
-                        None
-                    )
+                        (
+                            RetryIndefResult::Success((
+                                item.clone(),
+                                origin.clone(),
+                                idx
+                            )),
+                            None
+                        )
+                    } else {
+                        (RetryIndefResult::Indef(()), None)
+                    }
                 }
             };
 
@@ -594,7 +693,7 @@ where
 
             out
         } else {
-            Err(SelectError::Empty)
+            RetryIndefResult::Indef(())
         }
     }
 
@@ -603,8 +702,8 @@ where
     fn convert_to_single(
         &mut self,
         target: &Item,
-        target_origin: &Origin
-    ) -> (Option<Record<H>>, Vec<(Item, Origin)>) {
+        target_origin: &Extra
+    ) -> (Option<Record<H>>, Vec<(Item, Extra)>) {
         let mut out = None;
         let mut removed = Vec::with_capacity(self.items.len());
 
@@ -616,9 +715,9 @@ where
                     }
                     // This shouldn't happen.
                     _ => {
-                        warn!(target: "scheduler",
-                               "duplicate entry for {}",
-                               item);
+                        warn!(target: "multi-sched",
+                              "duplicate entry for {}",
+                              item);
                     }
                 }
             } else {
@@ -635,14 +734,14 @@ where
         target: &Item,
         existing: &Record<H>,
         items: I
-    ) -> (Self, Vec<(Item, Origin)>, bool)
+    ) -> (Self, Vec<(Item, Extra)>, bool)
     where
-        I: Iterator<Item = (Item, Origin)> {
+        I: Iterator<Item = (Item, Extra)> {
         let mut removed = true;
-        let items: Vec<(Item, Origin, Record<H>)> = items
+        let items: Vec<(Item, Extra, Record<H>)> = items
             .map(|(item, origin)| {
                 if &item != target {
-                    (item, origin, Record::new(config, now))
+                    (item, origin, Record::new(config.clone(), now))
                 } else {
                     (item, origin, existing.clone())
                 }
@@ -658,7 +757,7 @@ where
                 ids.insert(items[i].0.clone(), i);
                 ordering.push(i);
             } else {
-                warn!(target: "scheduler",
+                warn!(target: "multi-sched",
                       "duplicate item {} in scheduler inputs",
                       items[i].0.clone())
             }
@@ -688,12 +787,12 @@ where
         config: &H::Config,
         now: Instant,
         items: I
-    ) -> (Option<Vec<(Item, Origin)>>, Option<Vec<(Item, Origin)>>)
+    ) -> (Option<Vec<(Item, Extra)>>, Option<Vec<(Item, Extra)>>)
     where
-        I: Iterator<Item = (Item, Origin)> {
+        I: Iterator<Item = (Item, Extra)> {
         // Check if the address set is changing.
-        let mut items: HashSet<(Item, Origin)> = items.collect();
-        let mut existing: HashSet<(Item, Origin)> = self
+        let mut items: HashSet<(Item, Extra)> = items.collect();
+        let mut existing: HashSet<(Item, Extra)> = self
             .items
             .iter()
             .map(|(item, origin, _)| (item.clone(), origin.clone()))
@@ -703,7 +802,7 @@ where
             let mut added = Vec::with_capacity(items.len());
             // Build the new items array by trying to look up the old
             // records.
-            let items: Vec<(Item, Origin, Record<H>)> = items
+            let items: Vec<(Item, Extra, Record<H>)> = items
                 .drain()
                 .map(|(item, origin)| match self.ids.get(&item) {
                     // Make sure that the origins match too.
@@ -713,7 +812,7 @@ where
                     _ => {
                         added.push((item.clone(), origin.clone()));
 
-                        (item, origin, Record::new(config, now))
+                        (item, origin, Record::new(config.clone(), now))
                     }
                 })
                 .collect();
@@ -727,13 +826,13 @@ where
                     ids.insert(items[i].0.clone(), i);
                     ordering.push(i);
                 } else {
-                    warn!(target: "scheduler",
+                    warn!(target: "multi-sched",
                           "duplicate item {} in scheduler inputs",
                           items[i].0.clone())
                 }
             }
 
-            let removed: Vec<(Item, Origin)> = existing
+            let removed: Vec<(Item, Extra)> = existing
                 .drain()
                 .filter(|(item, _)| !ids.contains_key(item))
                 .collect();
@@ -751,7 +850,7 @@ where
             (added, removed)
         } else {
             // No change in the address set.
-            trace!(target: "scheduler",
+            trace!(target: "multi-sched",
                "got same set of multiple addresses");
 
             (None, None)
@@ -759,15 +858,26 @@ where
     }
 }
 
-impl<Epochs, H, P, Origin> Scheduler<Epochs, H, P, Origin>
+impl<Epochs, H, P, Extra> Scheduler<Epochs, H, P, Extra>
 where
-    Origin: Clone + Eq + Hash,
+    Extra: Clone + Eq + Hash,
     Epochs: Iterator,
     Epochs::Item: Clone + Eq,
     H: Clone + History,
+    H::Config: Clone,
     P: Policy
 {
     /// Create a new `Scheduler` from its components.
+    ///
+    /// # Parameters
+    ///
+    /// - `config`: Configuration used to create histories.
+    ///
+    /// - `retry`: [`Retry`] used to determine delays.
+    ///
+    /// - `policy`: Policy used to filter items.
+    ///
+    /// - `epochs`: ID generator for epochs.
     #[inline]
     pub fn new(
         config: H::Config,
@@ -795,15 +905,20 @@ where
     }
 
     /// Record a success for `item`.
-    #[inline]
+    ///
+    /// # Parameters
+    ///
+    /// - `item`: Item for which to record a success.
+    ///
+    /// - `extra`: Ancillary information associated with items.
     pub fn success(
         &mut self,
         item: &P::Item,
-        origin: &Origin
+        extra: &Extra
     ) -> Result<(), ReportError<P::Item>> {
         match &mut self.state {
             SchedState::Multi { sched, .. } => {
-                sched.success(&self.config, item, origin)
+                sched.success(&self.config, item, extra)
             }
             SchedState::Single { record, .. } => {
                 record.history.success(&self.config);
@@ -814,7 +929,11 @@ where
         }
     }
 
-    #[inline]
+    /// Record a success for an item ID.
+    ///
+    /// # Parameters
+    ///
+    /// - `id`: [`DenseItemID`] for which to record a success.
     pub fn success_id(
         &mut self,
         id: &DenseItemID<Epochs::Item>
@@ -822,7 +941,9 @@ where
         if id.epoch == self.epoch {
             match &mut self.state {
                 SchedState::Multi { sched, .. } => {
-                    sched.success_id(&self.config, id.id)
+                    sched.success_id(&self.config, id.id);
+
+                    Ok(())
                 }
                 SchedState::Single { record, .. } => {
                     record.history.success(&self.config);
@@ -836,12 +957,83 @@ where
         }
     }
 
+    /// Set whether an item is active.
+    ///
+    /// Setting an item inactive will result in it not being selected
+    /// by the scheduler.
+    ///
+    /// # Parameters
+    ///
+    /// - `item`: The item to set.
+    ///
+    /// - `extra`: Ancillary information associated with items.
+    ///
+    /// - `active`: Whether to set the item active or inactive.
+    pub fn set_active(
+        &mut self,
+        item: &P::Item,
+        extra: &Extra,
+        active: bool
+    ) -> Result<(), ReportError<P::Item>> {
+        match &mut self.state {
+            SchedState::Multi { sched, .. } => {
+                sched.set_active(item, extra, active)
+            }
+            SchedState::Single { record, .. } => {
+                record.history.set_active(active);
+
+                Ok(())
+            }
+            SchedState::Uninit => Err(ReportError::Uninit)
+        }
+    }
+
+    /// Set whether an item is active by its ID.
+    ///
+    /// Setting an item inactive will result in it not being selected
+    /// by the scheduler.
+    ///
+    /// # Parameters
+    ///
+    /// - `id`: [`DenseItemID`] to set.
+    ///
+    /// - `active`: Whether to set the item active or inactive.
+    pub fn set_active_id(
+        &mut self,
+        id: &DenseItemID<Epochs::Item>,
+        active: bool
+    ) -> Result<(), ReportError<P::Item>> {
+        if id.epoch == self.epoch {
+            match &mut self.state {
+                SchedState::Multi { sched, .. } => {
+                    sched.set_active_id(id.id, active);
+
+                    Ok(())
+                }
+                SchedState::Single { record, .. } => {
+                    record.history.set_active(active);
+
+                    Ok(())
+                }
+                SchedState::Uninit => Err(ReportError::Uninit)
+            }
+        } else {
+            Ok(())
+        }
+    }
+
     /// Record a failure for `item`.
+    ///
+    /// # Parameters
+    ///
+    /// - `item`: Item for which to record a failure.
+    ///
+    /// - `extra`: Ancillary information associated with items.
     #[inline]
     pub fn failure(
         &mut self,
         item: &P::Item,
-        origin: &Origin
+        origin: &Extra
     ) -> Result<(), ReportError<P::Item>> {
         match &mut self.state {
             SchedState::Multi { sched, .. } => {
@@ -863,6 +1055,11 @@ where
         }
     }
 
+    /// Record a failure for an item ID.
+    ///
+    /// # Parameters
+    ///
+    /// - `id`: [`DenseItemID`] for which to record a failure.
     #[inline]
     pub fn failure_id(
         &mut self,
@@ -885,14 +1082,32 @@ where
         }
     }
 
-    /// Refresh this `AddrMultiplex` with new addresses.
+    /// Refresh this `Scheduler` with new item.
+    ///
+    /// This will generate a new epoch if the composition of the items
+    /// changes.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `I`: Type of [`Iterator`] over items.
+    ///
+    /// # Parameters
+    ///
+    /// - `now`: The time at which this occurs.
+    ///
+    /// - `iter`: [`Iterator`] over items.
+    ///
+    /// # Return Value
+    ///
+    /// The [`EpochChange`] information if the composition of the
+    /// items changed, or `None`.
     pub fn refresh<I>(
         &mut self,
         now: Instant,
         iter: I
-    ) -> Result<Option<EpochChange<Epochs::Item, P::Item, Origin>>, RefreshError>
+    ) -> Result<Option<EpochChange<Epochs::Item, P::Item, Extra>>, RefreshError>
     where
-        I: Iterator<Item = (P::Item, Origin)> {
+        I: Iterator<Item = (P::Item, Extra)> {
         // See if we need a refresh.
         let need_refresh = match &self.state {
             SchedState::Single { latest, .. } |
@@ -931,9 +1146,10 @@ where
                                     )];
                                     let added =
                                         vec![(item.clone(), origin.clone())];
+                                    let config = self.config.clone();
 
                                     self.state = SchedState::Single {
-                                        record: Record::new(&self.config, now),
+                                        record: Record::new(config, now),
                                         origin: origin,
                                         latest: now,
                                         single: item
@@ -953,8 +1169,8 @@ where
                                     // The old item is among the new ones.
                                     Some(record) => {
                                         trace!(target: "scheduler",
-                                               concat!("got a previously known",
-                                                       " singular item {}"),
+                                               "got a previously known \
+                                                singular item {}",
                                                item);
 
                                         self.state = SchedState::Single {
@@ -975,8 +1191,8 @@ where
                                             item.clone(),
                                             origin.clone()
                                         )];
-                                        let record =
-                                            Record::new(&self.config, now);
+                                        let config = self.config.clone();
+                                        let record = Record::new(config, now);
 
                                         self.state = SchedState::Single {
                                             record: record,
@@ -993,9 +1209,10 @@ where
                             SchedState::Uninit => {
                                 let added =
                                     vec![(item.clone(), origin.clone())];
+                                let config = self.config.clone();
 
                                 self.state = SchedState::Single {
-                                    record: Record::new(&self.config, now),
+                                    record: Record::new(config, now),
                                     latest: now,
                                     single: item,
                                     origin: origin
@@ -1135,75 +1352,78 @@ where
         }
     }
 
-    /// Get the best available item, or when we should retry.
+    /// Select the best available item, or when we should retry.
+    ///
+    /// This is *not* idempotent; it will update internal structures
+    /// and incur a slight penalty on the selected item.
     pub fn select(
         &mut self
     ) -> Result<
-        RetryResult<(P::Item, Origin, DenseItemID<Epochs::Item>)>,
+        RetryIndefResult<(P::Item, Extra, DenseItemID<Epochs::Item>)>,
         SelectError
     > {
         match &mut self.state {
-            SchedState::Multi { sched, .. } => {
-                match sched.item(&self.config, &self.policy)? {
-                    RetryResult::Retry(when) => Ok(RetryResult::Retry(when)),
-                    RetryResult::Success((item, origin, idx)) => {
-                        let dense = DenseItemID {
-                            epoch: self.epoch.clone(),
-                            id: idx
-                        };
+            SchedState::Multi { sched, .. } => Ok(sched
+                .item(&self.config, &self.policy)
+                .map(|(item, origin, idx)| {
+                    let dense = DenseItemID {
+                        epoch: self.epoch.clone(),
+                        id: idx
+                    };
 
-                        Ok(RetryResult::Success((item, origin, dense)))
-                    }
-                }
-            }
+                    (item, origin, dense)
+                })),
             SchedState::Single {
                 record,
                 single,
                 origin,
                 ..
             } => {
-                let (out, until) = match record.delay_until {
-                    // There's a delay recorded.
-                    Some(until) => {
-                        // Check to see if it's expired.
-                        let new_until = if until < Instant::now() {
-                            None
-                        } else {
-                            Some(until)
-                        };
+                if record.history.is_active() {
+                    let (out, until) = match record.delay_until {
+                        // There's a delay recorded.
+                        Some(until) => {
+                            // Check to see if it's expired.
+                            let new_until = if until < Instant::now() {
+                                None
+                            } else {
+                                Some(until)
+                            };
 
-                        (Ok(RetryResult::Retry(until)), new_until)
-                    }
-                    // No delay record; the address is good to go.
-                    None => {
-                        let dense = DenseItemID {
-                            epoch: self.epoch.clone(),
-                            id: 0
-                        };
-                        record.last_use = Instant::now();
+                            (Ok(RetryIndefResult::Retry(until)), new_until)
+                        }
+                        // No delay record; the address is good to go.
+                        None => {
+                            let dense = DenseItemID {
+                                epoch: self.epoch.clone(),
+                                id: 0
+                            };
+                            record.last_use = Instant::now();
 
-                        (
-                            Ok(RetryResult::Success((
-                                single.clone(),
-                                origin.clone(),
-                                dense
-                            ))),
-                            None
-                        )
-                    }
-                };
+                            (
+                                Ok(RetryIndefResult::Success((
+                                    single.clone(),
+                                    origin.clone(),
+                                    dense
+                                ))),
+                                None
+                            )
+                        }
+                    };
 
-                record.delay_until = until;
+                    record.delay_until = until;
 
-                out
+                    out
+                } else {
+                    Ok(RetryIndefResult::Indef(()))
+                }
             }
             // This shouldn't happen.
             SchedState::Uninit => {
                 error!(target: "scheduler",
-                       concat!("attempting to get item from ",
-                               "uninitialized scheduler"));
+                       "attempting to get item from uninitialized scheduler");
 
-                Err(SelectError::Empty)
+                Err(SelectError::Uninit)
             }
         }
     }
@@ -1239,12 +1459,12 @@ where
     }
 
     #[inline]
-    fn filter<I, Origin>(
+    fn filter<I, Extra>(
         &self,
         items: I
-    ) -> Vec<(Self::Item, Origin)>
+    ) -> Vec<(Self::Item, Extra)>
     where
-        I: Iterator<Item = (Self::Item, Origin)> {
+        I: Iterator<Item = (Self::Item, Extra)> {
         items.collect()
     }
 
@@ -1308,9 +1528,369 @@ impl Display for SelectError {
         f: &mut Formatter
     ) -> Result<(), Error> {
         match self {
-            SelectError::Empty => {
+            SelectError::Uninit => {
                 write!(f, "no valid items exist")
             }
         }
     }
+}
+
+#[cfg(test)]
+pub struct TestPolicy;
+
+#[cfg(test)]
+#[derive(Clone)]
+pub struct TestHistory {
+    active: bool,
+    nretries: usize,
+    score: f32
+}
+
+#[cfg(test)]
+impl Policy for TestPolicy {
+    type Item = usize;
+
+    fn cmp_items(
+        &self,
+        _a: &Self::Item,
+        _b: &Self::Item
+    ) -> Ordering {
+        Ordering::Equal
+    }
+
+    fn check(
+        &self,
+        _item: &Self::Item
+    ) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+impl Create for TestHistory {
+    type Config = f32;
+    type CreateError = Infallible;
+
+    fn create(config: Self::Config) -> Result<Self, Self::CreateError> {
+        Ok(TestHistory {
+            active: true,
+            nretries: 0,
+            score: config
+        })
+    }
+}
+
+#[cfg(test)]
+impl History for TestHistory {
+    fn is_active(&self) -> bool {
+        self.active
+    }
+
+    fn set_active(
+        &mut self,
+        active: bool
+    ) {
+        self.active = active;
+    }
+
+    fn success(
+        &mut self,
+        _config: &Self::Config
+    ) {
+        self.nretries = 0;
+        self.score += 1.0;
+    }
+
+    fn failure(
+        &mut self,
+        _config: &Self::Config
+    ) {
+        self.score -= 1.0;
+    }
+
+    fn retry(
+        &mut self,
+        _config: &Self::Config
+    ) {
+        self.nretries += 1;
+    }
+
+    fn nretries(&self) -> usize {
+        self.nretries
+    }
+
+    fn score(
+        &self,
+        _config: &Self::Config,
+        _now: Instant
+    ) -> f32 {
+        self.score
+    }
+}
+
+#[test]
+fn test_multi_sched_prefer_success() {
+    let now = Instant::now();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched.success(&config, &1, &()).expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Success((1, (), _))));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![1, 0])
+}
+
+#[test]
+fn test_multi_sched_prefer_more_success() {
+    let now = Instant::now();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched.success(&config, &1, &()).expect("Expected success");
+    sched.success(&config, &1, &()).expect("Expected success");
+    sched.success(&config, &0, &()).expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Success((1, (), _))));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![1, 0])
+}
+
+#[test]
+fn test_multi_sched_prefer_no_fail() {
+    let now = Instant::now();
+    let retry = Retry::default();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched
+        .failure(&config, &retry, &0, &())
+        .expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Success((1, (), _))));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![1, 0])
+}
+
+#[test]
+fn test_multi_sched_prefer_fewer_fail() {
+    let now = Instant::now();
+    let retry = Retry::default();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched
+        .failure(&config, &retry, &0, &())
+        .expect("Expected success");
+    sched
+        .failure(&config, &retry, &0, &())
+        .expect("Expected success");
+    sched
+        .failure(&config, &retry, &1, &())
+        .expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Retry(_)));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![1, 0])
+}
+
+#[test]
+fn test_multi_sched_prefer_active_over_success() {
+    let now = Instant::now();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched.success(&config, &1, &()).expect("Expected success");
+    sched.set_active(&1, &(), false).expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Success((0, (), _))));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![0, 1])
+}
+
+#[test]
+fn test_multi_sched_prefer_active_over_more_success() {
+    let now = Instant::now();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched.success(&config, &1, &()).expect("Expected success");
+    sched.success(&config, &1, &()).expect("Expected success");
+    sched.success(&config, &0, &()).expect("Expected success");
+    sched.set_active(&1, &(), false).expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Success((0, (), _))));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![0, 1])
+}
+
+#[test]
+fn test_multi_sched_prefer_active_over_no_fail() {
+    let now = Instant::now();
+    let retry = Retry::default();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched
+        .failure(&config, &retry, &0, &())
+        .expect("Expected success");
+    sched.set_active(&1, &(), false).expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Retry(_)));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![0, 1])
+}
+
+#[test]
+fn test_multi_sched_prefer_active_over_fewer_fail() {
+    let now = Instant::now();
+    let retry = Retry::default();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched
+        .failure(&config, &retry, &0, &())
+        .expect("Expected success");
+    sched
+        .failure(&config, &retry, &0, &())
+        .expect("Expected success");
+    sched
+        .failure(&config, &retry, &1, &())
+        .expect("Expected success");
+    sched.set_active(&1, &(), false).expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Retry(_)));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![0, 1])
+}
+
+#[test]
+fn test_multi_sched_no_actives() {
+    let now = Instant::now();
+    let config = 5.0;
+    let items: Vec<(usize, ())> = vec![(0, ()), (1, ())];
+    let mut sched = MultiSched::<usize, (), TestHistory>::new(
+        &config,
+        now,
+        items.into_iter()
+    );
+
+    sched.set_active(&0, &(), false).expect("Expected success");
+    sched.set_active(&1, &(), false).expect("Expected success");
+
+    let res = sched.item(&config, &TestPolicy);
+
+    assert!(matches!(res, RetryIndefResult::Indef(())));
+
+    let mut vec = Vec::with_capacity(sched.ordering.len());
+
+    for idx in sched.ordering.iter() {
+        vec.push(sched.items[*idx].0)
+    }
+
+    assert_eq!(vec, vec![0, 1])
 }
